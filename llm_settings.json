@@ -1,0 +1,7 @@
+{
+  "provider": "qwen",
+  "api_key": "sk-5cf6d8f190ec4f509d5cbc7e6e1cd25a",
+  "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "model": "qwen-plus",
+  "timeout": 120
+}

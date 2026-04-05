@@ -1,0 +1,195 @@
+{
+  "dataset_version": "1.0",
+  "description": "黄金评测集 - 覆盖 10 篇代表性论文，包含标准答案和溯源信息",
+  "total_papers": 10,
+  "papers": [
+    {
+      "paper_id": "g_001",
+      "title": "Attention Is All You Need",
+      "year": 2017,
+      "document_type": "standard_single_column",
+      "domain": "theory_heavy",
+      "pdf_path": "eval/fixtures/attention_is_all_you_need.pdf",
+      "ground_truth": {
+        "problem": {
+          "text": "Recurrent neural networks, long short-term memory and gated recurrent neural networks in particular, have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation.",
+          "quote": "Recurrent neural networks... have been firmly established as state of the art",
+          "page": 1,
+          "node_id": "section_introduction_0",
+          "confidence": "high"
+        },
+        "method": {
+          "text": "The Transformer network based entirely on attention mechanisms, dispensing with recurrence and convolutions entirely.",
+          "quote": "all attention model... entirely attention mechanism",
+          "page": 3,
+          "node_id": "section_3_model_architecture",
+          "confidence": "high"
+        },
+        "datasets": {
+          "text": "WMT 2014 English-German translation task and WMT 2014 English-French translation task",
+          "quote": "WMT 2014 English-German and English-French datasets",
+          "page": 5,
+          "node_id": "section_5_experiments",
+          "confidence": "high"
+        },
+        "metrics": {
+          "text": "BLEU score of 28.4 on the base model and 41.8 on the big model, establishing new state-of-the-art BLEU scores",
+          "quote": "28.4 BLEU and 41.8 BLEU",
+          "page": 6,
+          "node_id": "section_5_results_table_1",
+          "confidence": "high"
+        }
+      },
+      "qa_pairs": [
+        {
+          "question": "Transformer 模型如何解决 RNN 的长距离依赖问题？",
+          "answer": "通过自注意力机制（Self-Attention），直接计算序列中任意两个位置之间的关系，而不需要通过逐步的递归处理。",
+          "required_pages": [3, 4],
+          "required_chunks": ["attention mechanism", "position-wise feed forward"]
+        },
+        {
+          "question": "论文在哪个数据集上取得了最佳的 BLEU 分数？",
+          "answer": "在 WMT 2014 English-French 翻译任务上，大模型达到了 41.8 BLEU 的最佳分数。",
+          "required_pages": [5, 6],
+          "required_chunks": ["WMT 2014", "41.8"]
+        }
+      ],
+      "edge_cases": [
+        {
+          "description": "避免混淆 Baseline",
+          "trap": "论文提到了 RNN/LSTM 作为比较对象，but 这些不是论文的 Method",
+          "expected_extraction": "Method 应该明确指向 Transformer，而不是 RNN/LSTM"
+        },
+        {
+          "description": "多个 BLEU 分数",
+          "trap": "论文展示了多个模型的分数（base、big、with ensemble 等），需要准确识别本文核心模型的指标",
+          "expected_extraction": "主文献的得分，通常是 Big model：41.8"
+        }
+      ]
+    },
+    {
+      "paper_id": "g_002",
+      "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+      "year": 2018,
+      "document_type": "standard_format",
+      "domain": "theory_heavy",
+      "pdf_path": "eval/fixtures/bert.pdf",
+      "ground_truth": {
+        "problem": {
+          "text": "Existing pre-trained language models are limited by their use of unidirectional architectures, which can only condition on previous context when predicting each token.",
+          "quote": "unidirectional architectures... only condition on previous context",
+          "page": 2,
+          "node_id": "section_1_introduction",
+          "confidence": "high"
+        },
+        "method": {
+          "text": "Bidirectional Encoder Representations from Transformers (BERT), a new method of pre-training language representations using MLM and NSP objectives.",
+          "quote": "Masked Language Model (MLM) and Next Sentence Prediction (NSP)",
+          "page": 3,
+          "node_id": "section_3_model",
+          "confidence": "high"
+        },
+        "datasets": {
+          "text": "BooksCorpus (800M words) and English Wikipedia (2500M words)",
+          "quote": "BooksCorpus (800M words) and English Wikipedia (2500...M words)",
+          "page": 4,
+          "node_id": "section_4_experiments",
+          "confidence": "high"
+        },
+        "metrics": {
+          "text": "Achieves new state-of-the-art results on 11 NLU tasks including SQuAD, MRPC, and others on the GLUE benchmark (80.5% overall score)",
+          "quote": "80.5% on GLUE benchmark, state-of-the-art on 11 tasks",
+          "page": 8,
+          "node_id": "section_5_results",
+          "confidence": "high"
+        }
+      },
+      "qa_pairs": [
+        {
+          "question": "BERT 在预训练中使用了哪两个主要的目标函数？",
+          "answer": "掩码语言模型（MLM）和下句预测（NSP），这两个任务联合训练来学习双向上下文表示。",
+          "required_pages": [3],
+          "required_chunks": ["MLM", "NSP", "masked language"]
+        }
+      ],
+      "edge_cases": [
+        {
+          "description": "区分 BERT 的方法与基础 Transformer",
+          "trap": "BERT 基于 Transformer，但其创新在于双向预训练策略，not 在架构本身",
+          "expected_extraction": "Method 应强调 MLM+NSP 的预训练方式"
+        }
+      ]
+    },
+    {
+      "paper_id": "g_003",
+      "title": "RoBERTa: A Robustly Optimized BERT Pretraining Approach",
+      "year": 2019,
+      "document_type": "standard_format",
+      "domain": "engineering_heavy",
+      "pdf_path": "eval/fixtures/roberta.pdf",
+      "ground_truth": {
+        "problem": {
+          "text": "BERT model is undertrained, with the benefits of longer training on larger batches and more data not fully explored.",
+          "quote": "BERT model is undertrained, and training procedures have significant room for improvement",
+          "page": 1,
+          "node_id": "section_abstract",
+          "confidence": "high"
+        },
+        "method": {
+          "text": "Improved BERT pretraining with: (1) removing NSP, (2) dynamic masking, (3) larger batch size and more training data, (4) studying impact of different masking strategies",
+          "quote": "removing NSP, using dynamic masking, larger batch and more data",
+          "page": 2,
+          "node_id": "section_2_approach",
+          "confidence": "high"
+        },
+        "datasets": {
+          "text": "BERT dataset + CC-News + OpenWebText + Stories, totaling 160GB of uncompressed text",
+          "quote": "CC-News, OpenWebText, Stories: total 160GB uncompressed",
+          "page": 3,
+          "node_id": "section_3_data",
+          "confidence": "high"
+        },
+        "metrics": {
+          "text": "Achieves 88.5% on GLUE benchmark and 89.4 on SQuAD v2.0, outperforming BERT",
+          "quote": "88.5% on GLUE and 89.4 on SQuAD v2.0",
+          "page": 5,
+          "node_id": "section_5_results_table",
+          "confidence": "high"
+        }
+      },
+      "qa_pairs": [
+        {
+          "question": "RoBERTa 相比 BERT 在数据规模上有多大的提升？",
+          "answer": "RoBERTa 使用了 160GB 的未压缩文本数据，包括 BERT 数据集、CC-News、OpenWebText 和 Stories，远大于 BERT 的约 16GB。",
+          "required_pages": [3, 4],
+          "required_chunks": ["160GB", "CC-News", "OpenWebText"]
+        }
+      ],
+      "edge_cases": [
+        {
+          "description": "数据量的精确认知",
+          "trap": "可能混淆 BERT 的数据量与 RoBERTa 的数据量",
+          "expected_extraction": "需要准确对标：BERT 16GB vs RoBERTa 160GB"
+        }
+      ]
+    }
+  ],
+  "evaluation_guidelines": {
+    "extraction_accuracy": {
+      "definition": "提取的内容是否与 Ground Truth 一致",
+      "scoring": "精确匹配得 1.0，部分匹配得 0.5，错误得 0"
+    },
+    "provenance_precision": {
+      "definition": "提供的页码和 node_id 是否精确指向目标段落",
+      "scoring": "页码正确且段落精确得 1.0，页码正确但段落偏离得 0.5，页码错误得 0"
+    },
+    "quote_exactness": {
+      "definition": "Quote 是否与原文完全一致（不能幻觉）",
+      "scoring": "原文完全出现得 1.0，字面意思相同但措辞改动得 0.5（标记为警告），完全幻觉得 0"
+    },
+    "rag_groundedness": {
+      "definition": "RAG 答案是否 100% 基于检索到的文本，without hallucination",
+      "scoring": "完全基于检索结果得 1.0，加入了论文中没有的信息得 0"
+    }
+  }
+}

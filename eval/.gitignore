@@ -1,0 +1,28 @@
+# Academic Agent Evaluation - .gitignore
+
+# 评测报告（但保留 golden_dataset.json）
+eval/reports/
+eval/*.log
+eval/*.tmp
+
+# 本地评测结果
+eval/report_*.json
+eval/report_*.csv
+
+# 缓存
+eval/__pycache__/
+eval/.pytest_cache/
+
+# 虚拟环境
+eval/.venv/
+eval/venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 敏感数据
+.env.local
+.env.*.local

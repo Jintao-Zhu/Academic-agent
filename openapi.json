@@ -1,0 +1,2280 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "StructuraScholar API",
+    "description": "学术文献结构化分析 Agent 后端。支持 PDF 上传、章节树构建、四维要素抽取、对比矩阵和 Gap 分析。",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/projects/": {
+      "post": {
+        "tags": [
+          "Projects (项目管理)"
+        ],
+        "summary": "创建项目",
+        "description": "创建一个新的文献研读项目，用于组织和管理一组相关论文。",
+        "operationId": "create_project_api_projects__post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Projects (项目管理)"
+        ],
+        "summary": "项目列表",
+        "description": "分页获取所有项目，支持 skip/limit 分页参数。",
+        "operationId": "get_projects_api_projects__get",
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "跳过条数",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "跳过条数"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}": {
+      "get": {
+        "tags": [
+          "Projects (项目管理)"
+        ],
+        "summary": "项目详情",
+        "description": "根据项目 ID 获取项目详情。",
+        "operationId": "get_project_api_projects__project_id__get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/papers": {
+      "get": {
+        "tags": [
+          "Projects (项目管理)"
+        ],
+        "summary": "项目论文列表",
+        "description": "获取指定项目下的论文列表，支持分页和按状态筛选。",
+        "operationId": "get_project_papers_api_projects__project_id__papers_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "跳过条数",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "跳过条数"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "每页条数"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "按状态筛选，如 ready/uploaded/failed",
+              "title": "Status"
+            },
+            "description": "按状态筛选，如 ready/uploaded/failed"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/matrix/build": {
+      "post": {
+        "tags": [
+          "Projects (项目管理)"
+        ],
+        "summary": "构建对比矩阵",
+        "description": "根据项目内所有已抽取论文，构建四维对比矩阵。",
+        "operationId": "build_matrix_api_projects__project_id__matrix_build_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatrixResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/matrix": {
+      "get": {
+        "tags": [
+          "Projects (项目管理)"
+        ],
+        "summary": "查询对比矩阵",
+        "description": "获取项目的四维对比矩阵数据。",
+        "operationId": "get_matrix_api_projects__project_id__matrix_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatrixResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/gap-analysis": {
+      "post": {
+        "tags": [
+          "Projects (项目管理)"
+        ],
+        "summary": "Gap 分析",
+        "description": "基于矩阵结果进行研究空白分析，可指定论文集合、维度和研究主题。",
+        "operationId": "gap_analysis_api_projects__project_id__gap_analysis_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GapAnalysisRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GapAnalysisResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/upload": {
+      "post": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "上传 PDF 论文",
+        "description": "上传一个 PDF 文件并关联到指定项目。文件会被校验格式和完整性。",
+        "operationId": "upload_paper_api_papers_upload_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_paper_api_papers_upload_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/{paper_id}": {
+      "get": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "论文详情",
+        "description": "根据论文 ID 获取论文元数据和状态。",
+        "operationId": "get_paper_api_papers__paper_id__get",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "删除论文",
+        "description": "删除指定论文及其关联的章节树、资源和抽取结果。同时删除本地 PDF 文件。",
+        "operationId": "delete_paper_api_papers__paper_id__delete",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/{paper_id}/parse": {
+      "post": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "触发论文解析",
+        "description": "创建解析任务，对 PDF 执行文本提取、章节树构建和四维要素抽取。当前为同步执行。",
+        "operationId": "parse_paper_api_papers__paper_id__parse_post",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseTaskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/{paper_id}/nodes": {
+      "get": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "章节树",
+        "description": "获取论文解析后的章节节点列表（邻接列表结构）。",
+        "operationId": "get_paper_nodes_api_papers__paper_id__nodes_get",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DocumentNodeResponse"
+                  },
+                  "title": "Response Get Paper Nodes Api Papers  Paper Id  Nodes Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/{paper_id}/assets": {
+      "get": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "资源列表",
+        "description": "获取论文中提取的图片、表格等多模态资源。",
+        "operationId": "get_paper_assets_api_papers__paper_id__assets_get",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssetResponse"
+                  },
+                  "title": "Response Get Paper Assets Api Papers  Paper Id  Assets Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/{paper_id}/extraction": {
+      "get": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "四维抽取结果",
+        "description": "获取论文的 Problem/Method/Datasets/Metrics 抽取结果，每条包含溯源信息（页码、节点、原文引用）。",
+        "operationId": "get_paper_extraction_api_papers__paper_id__extraction_get",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PaperExtractionResponse"
+                  },
+                  "title": "Response Get Paper Extraction Api Papers  Paper Id  Extraction Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/import": {
+      "post": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "导入外部论文",
+        "description": "通过 DOI、arXiv ID 或 URL 导入外部论文。自动获取元数据并下载 PDF，然后进入现有解析流水线。",
+        "operationId": "import_paper_api_papers_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperImportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/{paper_id}/references": {
+      "get": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "参考文献列表",
+        "description": "获取论文提取出的参考文献条目列表。",
+        "operationId": "get_paper_references_api_papers__paper_id__references_get",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/{paper_id}/references/extract": {
+      "post": {
+        "tags": [
+          "Papers (文献管理)"
+        ],
+        "summary": "提取参考文献",
+        "description": "从论文全文中提取参考文献并写入数据库。需要论文已完成解析。",
+        "operationId": "extract_paper_references_api_papers__paper_id__references_extract_post",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "Tasks (解析任务)"
+        ],
+        "summary": "查询任务状态",
+        "description": "根据任务 ID 查询解析任务的执行状态，可用于前端轮询。",
+        "operationId": "get_task_api_tasks__task_id__get",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseTaskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/papers/{paper_id}/index": {
+      "post": {
+        "tags": [
+          "RAG (检索问答)"
+        ],
+        "summary": "构建论文向量索引",
+        "description": "将论文的 DocumentNode 内容切分为 chunk 并生成嵌入向量，存入 vector_documents 表。需要论文已完成解析。",
+        "operationId": "create_paper_index_api_papers__paper_id__index_post",
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexPaperResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/rag/query": {
+      "post": {
+        "tags": [
+          "RAG (检索问答)"
+        ],
+        "summary": "RAG 检索问答",
+        "description": "在项目范围内检索相关文档片段并回答问题。返回 answer + sources（含溯源信息：论文、页码、节点、原文）。",
+        "operationId": "rag_query_api_projects__project_id__rag_query_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RAGQueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RAGQueryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "健康检查",
+        "description": "检查后端服务是否正常运行。",
+        "operationId": "health_check_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AssetResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "资源 ID"
+          },
+          "node_id": {
+            "type": "integer",
+            "title": "Node Id",
+            "description": "所属节点 ID"
+          },
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type",
+            "description": "资源类型: IMAGE/TABLE/FORMULA"
+          },
+          "file_path": {
+            "type": "string",
+            "title": "File Path",
+            "description": "资源文件路径"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption",
+            "description": "图注/标题"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "node_id",
+          "asset_type",
+          "file_path"
+        ],
+        "title": "AssetResponse"
+      },
+      "Body_upload_paper_api_papers_upload_post": {
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id",
+            "description": "关联的项目 ID"
+          },
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "PDF 文件"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "file"
+        ],
+        "title": "Body_upload_paper_api_papers_upload_post"
+      },
+      "DocumentNodeResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "节点 ID"
+          },
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "所属论文 ID"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id",
+            "description": "父节点 ID"
+          },
+          "level": {
+            "type": "integer",
+            "title": "Level",
+            "description": "层级深度"
+          },
+          "order_index": {
+            "type": "integer",
+            "title": "Order Index",
+            "description": "排序索引"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "章节标题"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content",
+            "description": "章节内容"
+          },
+          "summary_cache": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Cache",
+            "description": "摘要缓存"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "paper_id",
+          "level",
+          "order_index"
+        ],
+        "title": "DocumentNodeResponse"
+      },
+      "FieldWithProvenance": {
+        "properties": {
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text",
+            "description": "抽取文本"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page",
+            "description": "所在页码"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id",
+            "description": "所属章节节点 ID"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote",
+            "description": "原文引用片段"
+          }
+        },
+        "type": "object",
+        "title": "FieldWithProvenance",
+        "description": "带溯源信息的抽取字段"
+      },
+      "GapAnalysisEvidence": {
+        "properties": {
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "论文 ID"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "论文标题"
+          },
+          "dimension": {
+            "type": "string",
+            "title": "Dimension",
+            "description": "维度名称"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "该维度的抽取值"
+          }
+        },
+        "type": "object",
+        "required": [
+          "paper_id",
+          "title",
+          "dimension"
+        ],
+        "title": "GapAnalysisEvidence",
+        "description": "Gap 分析证据条目"
+      },
+      "GapAnalysisRequest": {
+        "properties": {
+          "paper_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Ids",
+            "description": "指定论文 ID 列表，为空则使用项目全部论文"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions",
+            "description": "指定维度列表，为空则使用全部四维"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic",
+            "description": "研究主题关键词（可选）"
+          }
+        },
+        "type": "object",
+        "title": "GapAnalysisRequest",
+        "description": "Gap 分析请求"
+      },
+      "GapAnalysisResponse": {
+        "properties": {
+          "covered_directions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Covered Directions",
+            "description": "已覆盖的方向"
+          },
+          "missing_directions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Directions",
+            "description": "缺失的方向"
+          },
+          "potential_gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Potential Gaps",
+            "description": "潜在研究空白"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/GapAnalysisEvidence"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "description": "证据列表"
+          },
+          "llm_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Summary",
+            "description": "LLM 生成的总体分析摘要"
+          }
+        },
+        "type": "object",
+        "required": [
+          "covered_directions",
+          "missing_directions",
+          "potential_gaps",
+          "evidence"
+        ],
+        "title": "GapAnalysisResponse",
+        "description": "Gap 分析响应"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "IndexPaperResponse": {
+        "properties": {
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "论文 ID"
+          },
+          "chunks_created": {
+            "type": "integer",
+            "title": "Chunks Created",
+            "description": "生成的文档块数量"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "结果说明"
+          }
+        },
+        "type": "object",
+        "required": [
+          "paper_id",
+          "chunks_created",
+          "message"
+        ],
+        "title": "IndexPaperResponse",
+        "description": "构建索引响应"
+      },
+      "MatrixPaperRef": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "论文 ID"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "论文标题"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "MatrixPaperRef",
+        "description": "矩阵中引用的论文摘要"
+      },
+      "MatrixResponse": {
+        "properties": {
+          "papers": {
+            "items": {
+              "$ref": "#/components/schemas/MatrixPaperRef"
+            },
+            "type": "array",
+            "title": "Papers",
+            "description": "参与矩阵的论文列表"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dimensions",
+            "description": "维度列表: problem/method/datasets/metrics"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MatrixRow"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "矩阵数据行"
+          }
+        },
+        "type": "object",
+        "required": [
+          "papers",
+          "dimensions",
+          "rows"
+        ],
+        "title": "MatrixResponse",
+        "description": "对比矩阵响应"
+      },
+      "MatrixRow": {
+        "properties": {
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "论文 ID"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "论文标题"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "研究问题"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method",
+            "description": "方法"
+          },
+          "datasets": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasets",
+            "description": "数据集"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics",
+            "description": "评价指标"
+          }
+        },
+        "type": "object",
+        "required": [
+          "paper_id",
+          "title"
+        ],
+        "title": "MatrixRow",
+        "description": "矩阵单行：一篇论文的四维值"
+      },
+      "PaperExtractionResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "抽取记录 ID"
+          },
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "所属论文 ID"
+          },
+          "problem": {
+            "$ref": "#/components/schemas/FieldWithProvenance",
+            "description": "研究问题"
+          },
+          "method": {
+            "$ref": "#/components/schemas/FieldWithProvenance",
+            "description": "方法"
+          },
+          "datasets": {
+            "$ref": "#/components/schemas/FieldWithProvenance",
+            "description": "数据集"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/FieldWithProvenance",
+            "description": "评价指标"
+          },
+          "raw_llm_output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Llm Output",
+            "description": "LLM 原始输出"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence",
+            "description": "置信度"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "抽取版本"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "paper_id",
+          "problem",
+          "method",
+          "datasets",
+          "metrics",
+          "created_at"
+        ],
+        "title": "PaperExtractionResponse"
+      },
+      "PaperImportRequest": {
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id",
+            "description": "目标项目 ID"
+          },
+          "doi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doi",
+            "description": "DOI 标识"
+          },
+          "arxiv_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arxiv Id",
+            "description": "arXiv ID，如 2301.07041"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "PDF 直链 URL"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "title": "PaperImportRequest",
+        "description": "外部论文导入请求"
+      },
+      "PaperImportResponse": {
+        "properties": {
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "创建的论文 ID"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "论文标题"
+          },
+          "source_type": {
+            "type": "string",
+            "title": "Source Type",
+            "description": "来源类型: doi/arxiv/url"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "当前状态"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "结果说明"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata",
+            "description": "获取到的元数据"
+          }
+        },
+        "type": "object",
+        "required": [
+          "paper_id",
+          "title",
+          "source_type",
+          "status",
+          "message"
+        ],
+        "title": "PaperImportResponse",
+        "description": "外部论文导入响应"
+      },
+      "PaperListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PaperResponse"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "论文列表"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "总数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "PaperListResponse",
+        "description": "论文列表响应"
+      },
+      "PaperResponse": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "论文标题"
+          },
+          "authors": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authors",
+            "description": "作者"
+          },
+          "publish_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Year",
+            "description": "发表年份"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "论文 ID"
+          },
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id",
+            "description": "所属项目 ID"
+          },
+          "pdf_path": {
+            "type": "string",
+            "title": "Pdf Path",
+            "description": "PDF 文件路径"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaperStatus",
+            "description": "论文状态: uploaded/queued/parsing/extracting/ready/needs_review/failed"
+          },
+          "doi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doi",
+            "description": "DOI 标识"
+          },
+          "abstract": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abstract",
+            "description": "摘要"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来源类型: upload/doi/arxiv/url"
+          },
+          "parse_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Error",
+            "description": "解析错误信息"
+          },
+          "page_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Count",
+            "description": "PDF 页数"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "语言"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最后更新时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "id",
+          "project_id",
+          "pdf_path",
+          "status"
+        ],
+        "title": "PaperResponse"
+      },
+      "PaperStatus": {
+        "type": "string",
+        "enum": [
+          "uploaded",
+          "queued",
+          "parsing",
+          "extracting",
+          "ready",
+          "needs_review",
+          "failed"
+        ],
+        "title": "PaperStatus"
+      },
+      "ParseTaskResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "任务 ID"
+          },
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "论文 ID"
+          },
+          "task_type": {
+            "$ref": "#/components/schemas/TaskType",
+            "description": "任务类型: parse/extract/asset"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus",
+            "description": "任务状态: queued/running/success/failed/needs_review"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "错误信息"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "开始时间"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At",
+            "description": "结束时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "paper_id",
+          "task_type",
+          "status"
+        ],
+        "title": "ParseTaskResponse"
+      },
+      "ProjectCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "项目名称"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ProjectCreate"
+      },
+      "ProjectListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectResponse"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "项目列表"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "总数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ProjectListResponse",
+        "description": "项目列表响应"
+      },
+      "ProjectResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "项目名称"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "项目 ID"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "id",
+          "created_at"
+        ],
+        "title": "ProjectResponse"
+      },
+      "RAGQueryRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question",
+            "description": "用户问题"
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "description": "返回的最相关文档块数量",
+            "default": 5
+          }
+        },
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "RAGQueryRequest",
+        "description": "RAG 检索问答请求"
+      },
+      "RAGQueryResponse": {
+        "properties": {
+          "answer": {
+            "type": "string",
+            "title": "Answer",
+            "description": "生成的回答"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/RAGSource"
+            },
+            "type": "array",
+            "title": "Sources",
+            "description": "溯源列表"
+          }
+        },
+        "type": "object",
+        "required": [
+          "answer",
+          "sources"
+        ],
+        "title": "RAGQueryResponse",
+        "description": "RAG 检索问答响应"
+      },
+      "RAGSource": {
+        "properties": {
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "论文 ID"
+          },
+          "paper_title": {
+            "type": "string",
+            "title": "Paper Title",
+            "description": "论文标题"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id",
+            "description": "章节节点 ID"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page",
+            "description": "页码"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "description": "文档块内容"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "相似度得分"
+          }
+        },
+        "type": "object",
+        "required": [
+          "paper_id",
+          "paper_title",
+          "content",
+          "score"
+        ],
+        "title": "RAGSource",
+        "description": "RAG 检索溯源条目"
+      },
+      "ReferenceListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReferenceResponse"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "参考文献列表"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "总数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ReferenceListResponse",
+        "description": "参考文献列表响应"
+      },
+      "ReferenceResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "参考文献 ID"
+          },
+          "paper_id": {
+            "type": "integer",
+            "title": "Paper Id",
+            "description": "所属论文 ID"
+          },
+          "raw_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Text",
+            "description": "原始引用文本"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "标题"
+          },
+          "authors": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authors",
+            "description": "作者"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year",
+            "description": "发表年份"
+          },
+          "doi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doi",
+            "description": "DOI"
+          },
+          "matched_paper_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Paper Id",
+            "description": "匹配到的项目内论文 ID"
+          },
+          "order_index": {
+            "type": "integer",
+            "title": "Order Index",
+            "description": "引用序号"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "paper_id",
+          "order_index"
+        ],
+        "title": "ReferenceResponse",
+        "description": "参考文献条目"
+      },
+      "SourceType": {
+        "type": "string",
+        "enum": [
+          "upload",
+          "doi",
+          "arxiv",
+          "url"
+        ],
+        "title": "SourceType"
+      },
+      "TaskStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "success",
+          "failed",
+          "needs_review"
+        ],
+        "title": "TaskStatus"
+      },
+      "TaskType": {
+        "type": "string",
+        "enum": [
+          "parse",
+          "extract",
+          "asset",
+          "index"
+        ],
+        "title": "TaskType"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}
