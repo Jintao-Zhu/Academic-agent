@@ -1,5 +1,7 @@
 # StructuraScholar
 
+> 📚 面向学术论文阅读、结构化分析与跨文献研究的全栈 Agent 系统
+
 StructuraScholar 是一个面向学术论文阅读与分析的全栈 Agent 系统。它将 PDF 文献转成可交互的结构化阅读对象，并在此基础上提供四维信息抽取、跨论文对比矩阵、Gap 分析、RAG 问答、原文高亮批注与翻译等能力。
 
 项目当前采用前后端分离架构：
@@ -9,20 +11,20 @@ StructuraScholar 是一个面向学术论文阅读与分析的全栈 Agent 系�
 - 解析链路：marker-pdf / PyMuPDF / OCR 回退
 - LLM 接口：支持 Mock、Qwen、OpenAI 兼容接口、自定义兼容端点
 
-## 核心能力
+## ✨ 核心能力
 
-- 项目管理：新建项目、项目重命名、删除项目
-- 文献导入：支持本地 PDF、arXiv、DOI 导入
-- 论文解析：章节树构建、图表资源抽取、原文 markdown 渲染
-- 四维抽取：Problem、Method、Datasets、Metrics
-- 证据溯源：每个维度可追溯至页码、章节节点、原文片段、图表资源
-- 对比矩阵：跨论文横向比较核心维度
-- Gap 分析：结合规则与 LLM 的研究空白挖掘
-- RAG 问答：基于项目文献库的跨文献问答
-- 原文阅读：支持段落翻译、文内高亮、注释和笔记面板
-- 模型设置：前端页面可直接配置 API Key、Base URL、模型名与连通性测试
+- 🗂️ 项目管理：新建项目、项目重命名、删除项目
+- 📥 文献导入：支持本地 PDF、arXiv、DOI 导入
+- 🧩 论文解析：章节树构建、图表资源抽取、原文 markdown 渲染
+- 🎯 四维抽取：Problem、Method、Datasets、Metrics
+- 🔎 证据溯源：每个维度可追溯至页码、章节节点、原文片段、图表资源
+- 📊 对比矩阵：跨论文横向比较核心维度
+- 🧠 Gap 分析：结合规则与 LLM 的研究空白挖掘
+- 💬 RAG 问答：基于项目文献库的跨文献问答
+- 📝 原文阅读：支持段落翻译、文内高亮、注释和笔记面板
+- ⚙️ 模型设置：前端页面可直接配置 API Key、Base URL、模型名与连通性测试
 
-## 系统架构
+## 🏗️ 系统架构
 
 ```text
 frontend (React + Vite)
@@ -40,7 +42,7 @@ backend (FastAPI)
 - marker 不可用或效果不稳定时，回退到 PyMuPDF / OCR
 - 即使没有 marker markdown，也会从章节节点自动生成 fallback markdown，确保前端仍能统一使用原文阅读器而不是只打开 PDF
 
-## 仓库结构
+## 🗃️ 仓库结构
 
 ```text
 .
@@ -69,11 +71,11 @@ backend (FastAPI)
 └── structura.db            # SQLite 数据库文件
 ```
 
-## 环境要求
+## 🧰 环境要求
 
-- Python 3.10+
-- Node.js 18+
-- npm 9+
+- 🐍 Python 3.10+
+- 🟢 Node.js 18+
+- 📦 npm 9+
 
 可选增强依赖：
 
@@ -81,7 +83,7 @@ backend (FastAPI)
 - OCR 运行环境
 - 可用的 LLM API Key
 
-## 快速开始
+## 🚀 快速开始
 
 ### 1. 克隆并进入项目
 
@@ -102,8 +104,8 @@ uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
 
 启动后可访问：
 
-- OpenAPI 文档：http://localhost:8000/docs
-- 健康检查：http://localhost:8000/api/health
+- 📘 OpenAPI 文档：http://localhost:8000/docs
+- ❤️ 健康检查：http://localhost:8000/api/health
 
 ### 3. 启动前端
 
@@ -123,7 +125,7 @@ npm run dev -- --host 0.0.0.0 --port 5173
 VITE_API_BASE_URL=http://localhost:8000
 ```
 
-## 模型配置
+## 🤖 模型配置
 
 系统默认支持 Mock 模式，便于本地联调。接入真实模型有两种方式。
 
@@ -150,7 +152,7 @@ export LLM_MODEL=qwen-plus
 
 更多说明见 docs/LLM_INTEGRATION.md。
 
-## 典型使用流程
+## 🧭 典型使用流程
 
 ### 1. 新建项目
 
@@ -197,7 +199,7 @@ export LLM_MODEL=qwen-plus
 - 逐段翻译
 - 查看图表资源和 OCR / Vision 结果
 
-## 开发命令
+## 🛠️ 开发命令
 
 ### 后端测试
 
@@ -221,7 +223,7 @@ cd frontend
 npm run preview
 ```
 
-## 关键 API
+## 🔌 关键 API
 
 当前后端已实现的主要接口包括：
 
@@ -240,29 +242,29 @@ npm run preview
 - docs/API_CONTRACT.md
 - openapi.json
 
-## 数据与文件说明
+## 🗄️ 数据与文件说明
 
-- structura.db：本地 SQLite 数据库
-- workspace/uploads：原始 PDF
-- workspace/images：抽取出的图表资源
-- workspace/papers：marker 渲染出的图片资源
-- llm_settings.json：用户在设置页保存的模型配置
+- 🧾 structura.db：本地 SQLite 数据库
+- 📂 workspace/uploads：原始 PDF
+- 🖼️ workspace/images：抽取出的图表资源
+- 📄 workspace/papers：marker 渲染出的图片资源
+- 🔐 llm_settings.json：用户在设置页保存的模型配置
 
-## 当前实现特点
+## 🌟 当前实现特点
 
 - 前端为浅色现代化界面，不依赖暗色主题
 - 论文详情页支持 markdown 回退渲染，避免因 marker 缺失而退化为仅 PDF 打开
 - 项目支持重命名和删除
 - 删除项目时会级联清理论文、抽取结果、向量文档和本地文件
 
-## 已知事项
+## ⚠️ 已知事项
 
 - marker / OCR / Vision 能力受本机环境与模型依赖影响
 - RAG 与 Gap 分析的质量依赖解析结果和 LLM 配置
 - Vite 构建可能提示大 chunk 警告，但当前不影响正常运行
 - Pydantic v2 下部分 schema 仍使用 class Config，会产生弃用警告，但不影响当前功能
 
-## 相关文档
+## 📎 相关文档
 
 - docs/API_CONTRACT.md
 - docs/API_CONTRACT_CHECKLIST.md
@@ -270,6 +272,6 @@ npm run preview
 - docs/FRONTEND_PAGES_IMPLEMENTATION.md
 - docs/LLM_INTEGRATION.md
 
-## License
+## 📄 License
 
 当前仓库未声明开源许可证。如需对外发布，建议补充明确的 LICENSE 文件。
