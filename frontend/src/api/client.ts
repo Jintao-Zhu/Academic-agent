@@ -23,6 +23,12 @@ import type {
   DocumentNodeResponse,
   AssetResponse,
   ReferenceResponse,
+  ReferenceDiscoverRequest,
+  ReferenceDiscoverResponse,
+  ReferenceCandidateResponse,
+  ReferenceImportRequest,
+  ReferenceImportResponse,
+  PaperReferenceEdgeListResponse,
   LLMSettingsRequest,
   LLMSettingsResponse,
   LLMTestResponse,
@@ -34,9 +40,29 @@ import type {
   ExtractionEvidenceResponse,
   VisionAnalysisResponse,
   VisionAnalysisResult,
+  KGPaperFactsResponse,
+  KGConflictListResponse,
+  KGBuildResponse,
+  DomainKBOverviewResponse,
+  DomainKBSearchResponse,
 } from '../types/api';
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const runtimeHost = typeof window !== 'undefined' ? window.location.hostname : 'localhost'
+const runtimeProtocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'https:' : 'http:'
+const inferredBase = `${runtimeProtocol}//${runtimeHost}:8000`
+const configuredBase = import.meta.env.VITE_API_BASE_URL as string | undefined
+
+const BASE_URL = (() => {
+  if (!configuredBase) return inferredBase
+  const isLocalConfigured = /localhost|127\.0\.0\.1/.test(configuredBase)
+  const isRemotePage = typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname)
+  if (isLocalConfigured && isRemotePage) {
+    return configuredBase
+      .replace('localhost', runtimeHost)
+      .replace('127.0.0.1', runtimeHost)
+  }
+  return configuredBase
+})()
 
 class APIClient {
   private baseURL: string;
@@ -50,13 +76,19 @@ class APIClient {
     options?: RequestInit
   ): Promise<T> {
     const url = `${this.baseURL}${endpoint}`;
-    const response = await fetch(url, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
-    });
+    let response: Response
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          ...options?.headers,
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Network Error'
+      throw new Error(`无法连接后端 (${url})：${msg}。请检查后端服务与 VITE_API_BASE_URL 配置。`)
+    }
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({
@@ -192,6 +224,42 @@ class APIClient {
     return this.request(`/api/papers/${id}/references`);
   }
 
+  async discoverReferenceCandidates(
+    projectId: number,
+    paperId: number,
+    data: ReferenceDiscoverRequest = {}
+  ): Promise<ReferenceDiscoverResponse> {
+    return this.request(`/api/projects/${projectId}/papers/${paperId}/references/discover`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getReferenceCandidates(
+    projectId: number,
+    paperId: number
+  ): Promise<ReferenceCandidateResponse[]> {
+    return this.request(`/api/projects/${projectId}/papers/${paperId}/references/candidates`);
+  }
+
+  async importReferenceCandidates(
+    projectId: number,
+    paperId: number,
+    data: ReferenceImportRequest
+  ): Promise<ReferenceImportResponse> {
+    return this.request(`/api/projects/${projectId}/papers/${paperId}/references/import`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getPaperReferenceEdges(
+    projectId: number,
+    paperId: number
+  ): Promise<PaperReferenceEdgeListResponse> {
+    return this.request(`/api/projects/${projectId}/papers/${paperId}/references`);
+  }
+
   // ========================================================================
   // 对比与分析
   // ========================================================================
@@ -234,6 +302,37 @@ class APIClient {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  }
+
+  // ========================================================================
+  // KG 图谱
+  // ========================================================================
+
+  async getPaperKGFacts(paperId: number): Promise<KGPaperFactsResponse> {
+    return this.request(`/api/kg/papers/${paperId}/facts`)
+  }
+
+  async buildPaperKG(paperId: number): Promise<KGBuildResponse> {
+    return this.request(`/api/kg/papers/${paperId}/build`, {
+      method: 'POST',
+    })
+  }
+
+  async getKGConflicts(projectId: number, limit = 80): Promise<KGConflictListResponse> {
+    return this.request(`/api/kg/conflicts?project_id=${projectId}&limit=${limit}`)
+  }
+
+  // ========================================================================
+  // 领域知识库
+  // ========================================================================
+
+  async getDomainKBOverview(projectId: number): Promise<DomainKBOverviewResponse> {
+    return this.request(`/api/projects/${projectId}/domain-kb/overview`)
+  }
+
+  async searchDomainKB(projectId: number, query: string, limit = 5): Promise<DomainKBSearchResponse> {
+    const params = new URLSearchParams({ q: query, limit: String(limit) })
+    return this.request(`/api/projects/${projectId}/domain-kb/search?${params.toString()}`)
   }
 
   // ========================================================================

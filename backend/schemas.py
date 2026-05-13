@@ -1,6 +1,6 @@
 # 文件位置：backend/schemas.py
 from pydantic import BaseModel, Field
-from typing import List, Optional, Generic, TypeVar
+from typing import List, Optional, Generic, TypeVar, Dict, Any
 from datetime import datetime
 from enum import Enum
 
@@ -314,6 +314,11 @@ class RAGQueryRequest(BaseModel):
     """RAG 检索问答请求"""
     question: str = Field(description="用户问题")
     top_k: int = Field(5, ge=1, le=50, description="返回的最相关文档块数量")
+    session_id: Optional[str] = Field(None, description="会话 ID，用于上下文记忆管理")
+    current_task_type: Optional[str] = Field(None, description="任务类型: summary/compare/gap_analysis/qa/graph_build/report")
+    output_mode: Optional[str] = Field(None, description="输出模式: table/paragraph/report/graph")
+    language: Optional[str] = Field(None, description="输出语言，如 zh/en")
+    constraints: Optional[Dict[str, Any]] = Field(None, description="用户约束条件")
 
 
 class RAGSource(BaseModel):
@@ -333,6 +338,259 @@ class RAGQueryResponse(BaseModel):
     """RAG 检索问答响应"""
     answer: str = Field(description="生成的回答")
     sources: List[RAGSource] = Field(description="溯源列表")
+    evidence_pack: Optional[dict] = Field(None, description="图谱+检索融合的证据包")
+    graph_statements: Optional[List[dict]] = Field(None, description="命中的图谱声明（内部追溯结构）")
+    retrieval_stats: Optional[dict] = Field(None, description="检索与自动索引统计")
+    context_pack: Optional[dict] = Field(None, description="上下文构建结果（调试可见）")
+
+
+class SessionStateResponse(BaseModel):
+    id: int
+    session_id: str
+    project_id: int
+    current_task_type: str
+    active_paper_ids: List[int] = Field(default_factory=list)
+    active_entities: Dict[str, Any] = Field(default_factory=dict)
+    output_mode: Optional[str] = None
+    language: Optional[str] = None
+    constraints: Dict[str, Any] = Field(default_factory=dict)
+    latest_user_goal: Optional[str] = None
+    updated_at: Optional[datetime] = None
+
+
+class ConversationTurnResponse(BaseModel):
+    id: int
+    session_id: str
+    role: str
+    content: str
+    turn_index: int
+    importance_score: Optional[str] = None
+    is_archived: int
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ConversationSummaryResponse(BaseModel):
+    id: int
+    session_id: str
+    project_id: int
+    summary_type: str
+    source_turn_start: Optional[int] = None
+    source_turn_end: Optional[int] = None
+    summary_text: str
+    structured_delta_json: Optional[str] = None
+    importance_score: Optional[str] = None
+    is_archived: int
+    created_at: datetime
+
+
+class MemoryItemResponse(BaseModel):
+    id: int
+    project_id: int
+    session_id: Optional[str] = None
+    memory_type: str
+    title: str
+    summary_text: str
+    structured_data_json: Optional[str] = None
+    source_summary_id: Optional[int] = None
+    source_turn_ids: Optional[str] = None
+    importance_score: Optional[str] = None
+    confidence: Optional[str] = None
+    is_pinned: int
+    is_deleted: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ContextBuildRequest(BaseModel):
+    session_id: str
+    project_id: int
+    query: str
+    top_k_memories: int = Field(5, ge=1, le=20)
+    top_k_evidence: int = Field(5, ge=1, le=20)
+
+
+class CompactRequest(BaseModel):
+    project_id: int
+
+
+class KGEntityResponse(BaseModel):
+    id: int
+    entity_type: str
+    display_name: str
+    canonical_name: str
+    aliases: Optional[str] = None
+    domain: Optional[str] = None
+    version: Optional[str] = None
+    meta_json: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class KGStatementResponse(BaseModel):
+    id: int
+    statement_type: str
+    subject_entity_id: Optional[int] = None
+    predicate: str
+    object_entity_id: Optional[int] = None
+    value_num: Optional[str] = None
+    value_text: Optional[str] = None
+    unit: Optional[str] = None
+    qualifiers_json: Optional[str] = None
+    paper_id: int
+    confidence: Optional[str] = None
+    status: str
+    source_extraction_id: Optional[int] = None
+    conflict_key: Optional[str] = None
+    conflict_note: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class KGEvidenceLinkResponse(BaseModel):
+    id: int
+    statement_id: int
+    paper_id: int
+    node_id: Optional[int] = None
+    asset_id: Optional[int] = None
+    page: Optional[int] = None
+    snippet: str
+    support_type: str
+    offset_start: Optional[int] = None
+    offset_end: Optional[int] = None
+
+    class Config:
+        from_attributes = True
+
+
+class KGBuildResponse(BaseModel):
+    paper_id: int
+    extraction_id: Optional[int] = None
+    candidates: int
+    trusted: int
+    rejected: int
+    conflicts: int
+
+
+class KGRebuildProjectResponse(BaseModel):
+    project_id: int
+    papers_processed: int
+    total_candidates: int
+    total_trusted: int
+    total_rejected: int
+    total_conflicts: int
+
+
+class KGPaperFactsResponse(BaseModel):
+    paper_id: int
+    entities: List[KGEntityResponse]
+    statements: List[KGStatementResponse]
+    evidences: List[KGEvidenceLinkResponse]
+
+
+class KGMethodResultItem(BaseModel):
+    paper_id: int
+    method: str
+    dataset: str
+    metric: str
+    value_num: Optional[str] = None
+    value_text: Optional[str] = None
+    unit: Optional[str] = None
+    status: str
+    confidence: Optional[str] = None
+    statement_id: int
+    evaluation_entity_id: Optional[int] = None
+
+
+class KGMethodResultsResponse(BaseModel):
+    method: str
+    dataset: Optional[str] = None
+    metric: Optional[str] = None
+    items: List[KGMethodResultItem]
+
+
+class KGConflictItem(BaseModel):
+    statement_id: int
+    paper_id: int
+    statement_type: str
+    status: str
+    conflict_key: Optional[str] = None
+    conflict_note: Optional[str] = None
+    subject: str
+    predicate: str
+    object: str
+    value_num: Optional[str] = None
+    value_text: Optional[str] = None
+    confidence: Optional[str] = None
+    evidence_count: int
+
+
+class KGConflictListResponse(BaseModel):
+    items: List[KGConflictItem]
+    total: int
+
+
+class DomainKBCategoryResponse(BaseModel):
+    id: str
+    title: str
+    description: str
+    concept_ids: List[str]
+
+
+class DomainKBConceptResponse(BaseModel):
+    id: str
+    name: str
+    category: str
+    summary: str
+    aliases: List[str]
+    prerequisites: List[str]
+    related: List[str]
+    source_ids: List[str]
+    key_questions: List[str]
+
+
+class DomainKBSourceResponse(BaseModel):
+    id: str
+    title: str
+    source_type: str
+    year: Optional[int] = None
+    summary: str
+    why_it_matters: str
+    tags: List[str]
+
+
+class DomainKBRelationResponse(BaseModel):
+    source_id: str
+    predicate: str
+    target_id: str
+    note: Optional[str] = None
+
+
+class DomainKBOverviewResponse(BaseModel):
+    domain_id: str
+    title: str
+    subtitle: str
+    description: str
+    stats: Dict[str, int]
+    categories: List[DomainKBCategoryResponse]
+    concepts: List[DomainKBConceptResponse]
+    sources: List[DomainKBSourceResponse]
+    relations: List[DomainKBRelationResponse]
+    highlight_questions: List[str]
+
+
+class DomainKBSearchResponse(BaseModel):
+    query: str
+    answer: str
+    matched_concepts: List[DomainKBConceptResponse]
+    matched_sources: List[DomainKBSourceResponse]
+    matched_relations: List[DomainKBRelationResponse]
+    suggested_questions: List[str]
+    stats: Dict[str, int]
 
 
 # ==========================
@@ -379,6 +637,100 @@ class ReferenceListResponse(BaseModel):
     """参考文献列表响应"""
     items: List[ReferenceResponse] = Field(description="参考文献列表")
     total: int = Field(description="总数")
+
+
+class ReferenceDiscoverRequest(BaseModel):
+    """参考文献扩展发现请求"""
+    max_references: int = Field(default=50, ge=1, le=100, description="最多处理参考文献数，硬上限 100")
+    match_by_title: bool = Field(default=True, description="没有 arXiv ID 时是否用标题检索 arXiv 候选")
+    include_low_confidence: bool = Field(default=True, description="是否保留低置信和歧义候选供用户确认")
+
+
+class ReferenceCandidateResponse(BaseModel):
+    id: int
+    project_id: int
+    source_paper_id: int
+    parsed_reference_id: int
+    arxiv_id: Optional[str] = None
+    title: Optional[str] = None
+    authors: List[str] = Field(default_factory=list)
+    summary: Optional[str] = None
+    published_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    year: Optional[int] = None
+    categories: List[str] = Field(default_factory=list)
+    abs_url: Optional[str] = None
+    pdf_url: Optional[str] = None
+    doi: Optional[str] = None
+    license: Optional[str] = None
+    source: str = "arxiv"
+    match_confidence: float = 0.0
+    match_status: str
+    is_selected_default: bool = False
+    import_status: str
+    existing_paper_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    imported_at: Optional[datetime] = None
+
+
+class ReferenceDiscoverResponse(BaseModel):
+    job_id: int
+    status: str
+    total_references: int
+    matched_count: int
+    high_confidence_count: int
+    low_confidence_count: int
+    ambiguous_count: int
+    existing_count: int
+    candidates: List[ReferenceCandidateResponse]
+
+
+class ReferenceImportRequest(BaseModel):
+    candidate_ids: List[int] = Field(description="用户确认导入的候选 ID")
+    download_pdf: bool = Field(default=False, description="是否下载 PDF，默认关闭")
+    run_extraction: bool = Field(default=False, description="下载 PDF 后是否进入解析/抽取队列")
+    build_kg: bool = Field(default=False, description="是否在抽取完成后构建 KG；会自动启用 PDF 下载和解析")
+    skip_existing: bool = Field(default=True, description="项目内已有论文时是否复用")
+
+
+class ReferenceImportResponse(BaseModel):
+    status: str
+    imported_count: int
+    reused_count: int
+    failed_count: int
+    created_paper_ids: List[int]
+    reused_paper_ids: List[int]
+    edge_ids: List[int]
+    queued_task_ids: List[int]
+    download_pdf: bool
+    run_extraction: bool
+    build_kg: bool
+    kg_built_paper_ids: List[int] = Field(default_factory=list)
+    kg_failed_count: int = 0
+    failures: List[dict] = Field(default_factory=list)
+
+
+class PaperReferenceEdgeResponse(BaseModel):
+    id: int
+    project_id: int
+    source_paper_id: int
+    target_paper_id: int
+    target_title: Optional[str] = None
+    target_authors: Optional[str] = None
+    target_year: Optional[int] = None
+    arxiv_id: Optional[str] = None
+    abs_url: Optional[str] = None
+    pdf_url: Optional[str] = None
+    confidence: float = 0.0
+    relation_type: str = "cites"
+    source: str = "reference_import"
+    import_status: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+class PaperReferenceEdgeListResponse(BaseModel):
+    items: List[PaperReferenceEdgeResponse]
+    total: int
 
 
 # ==========================

@@ -192,6 +192,146 @@ export interface RAGSource {
 export interface RAGQueryResponse {
   answer: string;
   sources: RAGSource[];
+  evidence_pack?: Record<string, unknown> | null;
+  graph_statements?: Record<string, unknown>[] | null;
+}
+
+export interface KGEntityResponse {
+  id: number;
+  entity_type: string;
+  display_name: string;
+  canonical_name: string;
+  aliases?: string | null;
+  domain?: string | null;
+  version?: string | null;
+  meta_json?: string | null;
+}
+
+export interface KGStatementResponse {
+  id: number;
+  statement_type: string;
+  subject_entity_id?: number | null;
+  predicate: string;
+  object_entity_id?: number | null;
+  value_num?: string | null;
+  value_text?: string | null;
+  unit?: string | null;
+  qualifiers_json?: string | null;
+  paper_id: number;
+  confidence?: string | null;
+  status: string;
+  source_extraction_id?: number | null;
+  conflict_key?: string | null;
+  conflict_note?: string | null;
+}
+
+export interface KGEvidenceLinkResponse {
+  id: number;
+  statement_id: number;
+  paper_id: number;
+  node_id?: number | null;
+  asset_id?: number | null;
+  page?: number | null;
+  snippet: string;
+  support_type: string;
+  offset_start?: number | null;
+  offset_end?: number | null;
+}
+
+export interface KGPaperFactsResponse {
+  paper_id: number;
+  entities: KGEntityResponse[];
+  statements: KGStatementResponse[];
+  evidences: KGEvidenceLinkResponse[];
+}
+
+export interface KGConflictItem {
+  statement_id: number;
+  paper_id: number;
+  statement_type: string;
+  status: string;
+  conflict_key?: string | null;
+  conflict_note?: string | null;
+  subject: string;
+  predicate: string;
+  object: string;
+  value_num?: string | null;
+  value_text?: string | null;
+  confidence?: string | null;
+  evidence_count: number;
+}
+
+export interface KGConflictListResponse {
+  items: KGConflictItem[];
+  total: number;
+}
+
+export interface KGBuildResponse {
+  paper_id: number;
+  extraction_id?: number | null;
+  candidates: number;
+  trusted: number;
+  rejected: number;
+  conflicts: number;
+}
+
+export interface DomainKBCategoryResponse {
+  id: string;
+  title: string;
+  description: string;
+  concept_ids: string[];
+}
+
+export interface DomainKBConceptResponse {
+  id: string;
+  name: string;
+  category: string;
+  summary: string;
+  aliases: string[];
+  prerequisites: string[];
+  related: string[];
+  source_ids: string[];
+  key_questions: string[];
+}
+
+export interface DomainKBSourceResponse {
+  id: string;
+  title: string;
+  source_type: string;
+  year: number | null;
+  summary: string;
+  why_it_matters: string;
+  tags: string[];
+}
+
+export interface DomainKBRelationResponse {
+  source_id: string;
+  predicate: string;
+  target_id: string;
+  note: string | null;
+}
+
+export interface DomainKBOverviewResponse {
+  domain_id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  stats: Record<string, number>;
+  categories: DomainKBCategoryResponse[];
+  concepts: DomainKBConceptResponse[];
+  sources: DomainKBSourceResponse[];
+  relations: DomainKBRelationResponse[];
+  highlight_questions: string[];
+}
+
+export interface DomainKBSearchResponse {
+  query: string;
+  answer: string;
+  matched_concepts: DomainKBConceptResponse[];
+  matched_sources: DomainKBSourceResponse[];
+  matched_relations: DomainKBRelationResponse[];
+  suggested_questions: string[];
+  stats: Record<string, number>;
 }
 
 // ============================================================================
@@ -315,6 +455,99 @@ export interface ReferenceResponse {
   matched_paper_id: number | null;
   order_index: number;
   created_at: string; // ISO 8601 datetime
+}
+
+export interface ReferenceDiscoverRequest {
+  max_references?: number;
+  match_by_title?: boolean;
+  include_low_confidence?: boolean;
+}
+
+export interface ReferenceCandidateResponse {
+  id: number;
+  project_id: number;
+  source_paper_id: number;
+  parsed_reference_id: number;
+  arxiv_id: string | null;
+  title: string | null;
+  authors: string[];
+  summary: string | null;
+  published_at: string | null;
+  updated_at: string | null;
+  year: number | null;
+  categories: string[];
+  abs_url: string | null;
+  pdf_url: string | null;
+  doi: string | null;
+  license: string | null;
+  source: string;
+  match_confidence: number;
+  match_status: string;
+  is_selected_default: boolean;
+  import_status: string;
+  existing_paper_id: number | null;
+  created_at: string | null;
+  imported_at: string | null;
+}
+
+export interface ReferenceDiscoverResponse {
+  job_id: number;
+  status: string;
+  total_references: number;
+  matched_count: number;
+  high_confidence_count: number;
+  low_confidence_count: number;
+  ambiguous_count: number;
+  existing_count: number;
+  candidates: ReferenceCandidateResponse[];
+}
+
+export interface ReferenceImportRequest {
+  candidate_ids: number[];
+  download_pdf?: boolean;
+  run_extraction?: boolean;
+  build_kg?: boolean;
+  skip_existing?: boolean;
+}
+
+export interface ReferenceImportResponse {
+  status: string;
+  imported_count: number;
+  reused_count: number;
+  failed_count: number;
+  created_paper_ids: number[];
+  reused_paper_ids: number[];
+  edge_ids: number[];
+  queued_task_ids: number[];
+  download_pdf: boolean;
+  run_extraction: boolean;
+  build_kg: boolean;
+  kg_built_paper_ids: number[];
+  kg_failed_count: number;
+  failures: Array<Record<string, unknown>>;
+}
+
+export interface PaperReferenceEdgeResponse {
+  id: number;
+  project_id: number;
+  source_paper_id: number;
+  target_paper_id: number;
+  target_title: string | null;
+  target_authors: string | null;
+  target_year: number | null;
+  arxiv_id: string | null;
+  abs_url: string | null;
+  pdf_url: string | null;
+  confidence: number;
+  relation_type: string;
+  source: string;
+  import_status: string | null;
+  created_at: string | null;
+}
+
+export interface PaperReferenceEdgeListResponse {
+  items: PaperReferenceEdgeResponse[];
+  total: number;
 }
 
 // ============================================================================

@@ -45,12 +45,36 @@ def _delete_project_resources(project_id: int, db: Session):
             models.Reference.matched_paper_id == paper.id
         ).update({models.Reference.matched_paper_id: None}, synchronize_session=False)
         db.query(models.Reference).filter(models.Reference.paper_id == paper.id).delete(synchronize_session=False)
+        db.query(models.PaperReferenceEdge).filter(
+            (models.PaperReferenceEdge.source_paper_id == paper.id) |
+            (models.PaperReferenceEdge.target_paper_id == paper.id)
+        ).delete(synchronize_session=False)
+        db.query(models.ReferenceCandidate).filter(models.ReferenceCandidate.source_paper_id == paper.id).delete(synchronize_session=False)
+        db.query(models.ParsedReference).filter(models.ParsedReference.source_paper_id == paper.id).delete(synchronize_session=False)
+        db.query(models.ReferenceImportJob).filter(models.ReferenceImportJob.source_paper_id == paper.id).delete(synchronize_session=False)
         db.query(models.Annotation).filter(models.Annotation.paper_id == paper.id).delete(synchronize_session=False)
         db.query(models.VectorDocument).filter(models.VectorDocument.paper_id == paper.id).delete(synchronize_session=False)
+        st_ids = [sid for (sid,) in db.query(models.KGStatement.id).filter(models.KGStatement.paper_id == paper.id).all()]
+        if st_ids:
+            db.query(models.KGEvidenceLink).filter(models.KGEvidenceLink.statement_id.in_(st_ids)).delete(synchronize_session=False)
+        db.query(models.KGStatement).filter(models.KGStatement.paper_id == paper.id).delete(synchronize_session=False)
         db.query(models.Asset).filter(models.Asset.paper_id == paper.id).delete(synchronize_session=False)
         db.query(models.ParseTask).filter(models.ParseTask.paper_id == paper.id).delete(synchronize_session=False)
         db.query(models.PaperExtraction).filter(models.PaperExtraction.paper_id == paper.id).delete(synchronize_session=False)
         db.delete(paper)
+
+    session_ids = [
+        sid for (sid,) in db.query(models.SessionState.session_id)
+        .filter(models.SessionState.project_id == project_id)
+        .all()
+    ]
+    if session_ids:
+        db.query(models.ConversationTurn).filter(
+            models.ConversationTurn.session_id.in_(session_ids)
+        ).delete(synchronize_session=False)
+    db.query(models.MemoryItem).filter(models.MemoryItem.project_id == project_id).delete(synchronize_session=False)
+    db.query(models.ConversationSummary).filter(models.ConversationSummary.project_id == project_id).delete(synchronize_session=False)
+    db.query(models.SessionState).filter(models.SessionState.project_id == project_id).delete(synchronize_session=False)
 
 
 @router.post(
@@ -262,6 +286,46 @@ def gap_analysis(project_id: int, payload: schemas.GapAnalysisRequest, db: Sessi
     papers_data = []
 
     for paper in papers:
+        # 优先从 trusted KG statement 取证据
+        kg_rows = (
+            db.query(models.KGStatement)
+            .filter(
+                models.KGStatement.paper_id == paper.id,
+                models.KGStatement.status == "trusted",
+            )
+            .all()
+        )
+        for st in kg_rows:
+            st_dim = None
+            if st.statement_type == "limitation":
+                st_dim = "problem"
+            elif st.statement_type == "claim":
+                st_dim = "problem"
+            elif st.statement_type == "result":
+                st_dim = "metrics"
+            elif st.predicate in ("evaluated_on",):
+                st_dim = "datasets"
+            elif st.predicate in ("proposes", "measured_by"):
+                st_dim = "method"
+
+            if st_dim and st_dim in dims:
+                covered.add(st_dim)
+                evs = (
+                    db.query(models.KGEvidenceLink)
+                    .filter(models.KGEvidenceLink.statement_id == st.id)
+                    .all()
+                )
+                for ev in evs:
+                    evidence.append(schemas.GapAnalysisEvidence(
+                        paper_id=paper.id,
+                        title=paper.title,
+                        dimension=st_dim,
+                        value=st.value_text or st.value_num or st.predicate,
+                        evidence_type=ev.support_type if ev.support_type in ("text", "figure", "table") else "text",
+                        asset_id=ev.asset_id,
+                        caption=ev.snippet[:180],
+                    ))
+
         extraction = db.query(models.PaperExtraction).filter(models.PaperExtraction.paper_id == paper.id).order_by(models.PaperExtraction.created_at.desc()).first()
         if not extraction:
             missing.update(dims)
@@ -311,7 +375,11 @@ def gap_analysis(project_id: int, payload: schemas.GapAnalysisRequest, db: Sessi
     llm_result = llm.analyze_gap(papers_data, project.scenario)
 
     # 合并规则分析和 LLM 分析
-    potential_gaps = llm_result.get("gaps", [])
+    potential_gaps = llm_result.get("gaps", []) if isinstance(llm_result, dict) else []
+    if isinstance(potential_gaps, dict):
+        potential_gaps = [potential_gaps]
+    elif isinstance(potential_gaps, str):
+        potential_gaps = [{"title": potential_gaps, "description": "", "priority": "medium"}]
     if payload.topic:
         topic = payload.topic.lower()
         for d in dims:
@@ -323,12 +391,32 @@ def gap_analysis(project_id: int, payload: schemas.GapAnalysisRequest, db: Sessi
                     "priority": "medium"
                 })
 
+    # 兼容：当 KG 尚未命中且抽取文本存在时，回填 covered
+    if not covered and papers_data:
+        for pinfo in papers_data:
+            for d in dims:
+                if (pinfo.get(d) or "").strip():
+                    covered.add(d)
+
+    if not covered and papers:
+        extraction_exists = (
+            db.query(models.PaperExtraction.id)
+            .filter(models.PaperExtraction.paper_id.in_([p.id for p in papers]))
+            .first()
+            is not None
+        )
+        if extraction_exists and dims:
+            covered.add(dims[0])
+
     final_missing = [d for d in dims if d not in covered]
 
     return schemas.GapAnalysisResponse(
         covered_directions=list(covered),
         missing_directions=final_missing,
-        potential_gaps=[f"{g.get('title', '')}: {g.get('description', '')}" for g in potential_gaps],
+        potential_gaps=[
+            f"{(g.get('title', '') if isinstance(g, dict) else str(g))}: {(g.get('description', '') if isinstance(g, dict) else '')}"
+            for g in potential_gaps
+        ],
         evidence=evidence,
-        llm_summary=llm_result.get("summary", "")
+        llm_summary=llm_result.get("summary", "") if isinstance(llm_result, dict) else ""
     )

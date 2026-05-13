@@ -72,8 +72,22 @@ def rag_query(project_id: int, payload: schemas.RAGQueryRequest,
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    result = query_project(db, project_id, payload.question, payload.top_k)
+    result = query_project(
+        db=db,
+        project_id=project_id,
+        question=payload.question,
+        top_k=payload.top_k,
+        session_id=payload.session_id,
+        current_task_type=payload.current_task_type,
+        output_mode=payload.output_mode,
+        language=payload.language,
+        constraints=payload.constraints,
+    )
     return schemas.RAGQueryResponse(
         answer=result["answer"],
         sources=[schemas.RAGSource(**s) for s in result["sources"]],
+        evidence_pack=result.get("evidence_pack"),
+        graph_statements=result.get("graph_statements"),
+        retrieval_stats=result.get("retrieval_stats"),
+        context_pack=result.get("context_pack"),
     )

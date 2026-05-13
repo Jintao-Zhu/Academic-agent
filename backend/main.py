@@ -9,9 +9,13 @@ from backend.api import project_router
 from backend.api import paper_router
 from backend.api import task_router
 from backend.api import rag_router
+from backend.api import kg_router
+from backend.api import domain_kb_router
 from backend.api import settings_router
 from backend.api import annotation_router
 from backend.api import translate_router
+from backend.api import context_router
+from backend.api import reference_import_router
 
 from backend.core.exceptions import register_exception_handlers
 
@@ -37,9 +41,13 @@ app.include_router(project_router.router)
 app.include_router(paper_router.router)
 app.include_router(task_router.router)
 app.include_router(rag_router.router)
+app.include_router(kg_router.router)
+app.include_router(domain_kb_router.router)
 app.include_router(settings_router.router)
 app.include_router(annotation_router.router)
 app.include_router(translate_router.router)
+app.include_router(context_router.router)
+app.include_router(reference_import_router.router)
 
 # 提供 workspace/images 下的图片静态文件服务
 os.makedirs("workspace/images", exist_ok=True)

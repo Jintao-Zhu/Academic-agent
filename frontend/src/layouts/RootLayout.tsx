@@ -31,6 +31,7 @@ export default function RootLayout() {
 
           <nav className="flex items-center gap-1">
             {navLink('/projects', '项目', p => p.startsWith('/projects'))}
+            {navLink('/knowledge-base', '领域知识库', p => p.startsWith('/knowledge-base'))}
             <Link
               to="/settings"
               className={`flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg transition-colors ${

@@ -13,6 +13,29 @@ class ProjectScenario(str, enum.Enum):
     general = "general"
 
 
+class SessionTaskType(str, enum.Enum):
+    summary = "summary"
+    compare = "compare"
+    gap_analysis = "gap_analysis"
+    qa = "qa"
+    graph_build = "graph_build"
+    report = "report"
+
+
+class SummaryType(str, enum.Enum):
+    window_summary = "window_summary"
+    phase_summary = "phase_summary"
+    checkpoint = "checkpoint"
+
+
+class MemoryType(str, enum.Enum):
+    task_checkpoint = "task_checkpoint"
+    preference = "preference"
+    conclusion = "conclusion"
+    filter_constraint = "filter_constraint"
+    note = "note"
+
+
 class Project(Base):
     """宏观工作区：例如 '强化学习综述项目'"""
     __tablename__ = "projects"
@@ -45,6 +68,7 @@ class Paper(Base):
     page_count = Column(Integer, nullable=True)
     language = Column(String, nullable=True)
     markdown_content = Column(Text, nullable=True)  # marker-pdf 转换的 Markdown 全文
+    metadata_json = Column(Text, nullable=True)  # JSON 扩展元数据：arxiv_id/abs_url/pdf_url/categories/license/source 等
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     project = relationship("Project", back_populates="papers")
@@ -224,3 +248,261 @@ class Reference(Base):
 
     paper = relationship("Paper", foreign_keys=[paper_id], backref="references")
     matched_paper = relationship("Paper", foreign_keys=[matched_paper_id])
+
+
+class ParsedReference(Base):
+    """从某篇 source paper 中解析出的原始参考文献条目。"""
+    __tablename__ = "parsed_references"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    source_paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False, index=True)
+    raw_text = Column(Text, nullable=False)
+    title = Column(String, nullable=True)
+    authors_json = Column(Text, nullable=True)
+    year = Column(Integer, nullable=True)
+    doi = Column(String, nullable=True)
+    arxiv_id = Column(String, nullable=True, index=True)
+    parse_status = Column(String, default="partial")  # parsed / partial / failed
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    project = relationship("Project")
+    source_paper = relationship("Paper", foreign_keys=[source_paper_id], backref="parsed_references")
+
+
+class ReferenceCandidate(Base):
+    """参考文献经 arXiv 等外部来源匹配后的导入候选。"""
+    __tablename__ = "reference_candidates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    source_paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False, index=True)
+    parsed_reference_id = Column(Integer, ForeignKey("parsed_references.id"), nullable=False, index=True)
+    arxiv_id = Column(String, nullable=True, index=True)
+    title = Column(String, nullable=True)
+    authors_json = Column(Text, nullable=True)
+    summary = Column(Text, nullable=True)
+    published_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+    categories_json = Column(Text, nullable=True)
+    abs_url = Column(String, nullable=True)
+    pdf_url = Column(String, nullable=True)
+    doi = Column(String, nullable=True)
+    license = Column(String, nullable=True)
+    source = Column(String, default="arxiv")
+    match_confidence = Column(String, nullable=True)
+    match_status = Column(String, default="unmatched")  # high_confidence / low_confidence / ambiguous / unmatched
+    is_selected_default = Column(Integer, default=0)
+    import_status = Column(String, default="pending")  # pending / imported / skipped / failed / existing
+    created_at = Column(DateTime, default=datetime.utcnow)
+    imported_at = Column(DateTime, nullable=True)
+
+    project = relationship("Project")
+    source_paper = relationship("Paper", foreign_keys=[source_paper_id], backref="reference_candidates")
+    parsed_reference = relationship("ParsedReference", backref="candidates")
+
+
+class ReferenceImportJob(Base):
+    """一次参考文献发现或导入任务的汇总记录。"""
+    __tablename__ = "reference_import_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    source_paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False, index=True)
+    status = Column(String, default="pending")  # pending / running / completed / failed
+    total_references = Column(Integer, default=0)
+    matched_count = Column(Integer, default=0)
+    imported_count = Column(Integer, default=0)
+    failed_count = Column(Integer, default=0)
+    options_json = Column(Text, nullable=True)
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    project = relationship("Project")
+    source_paper = relationship("Paper", foreign_keys=[source_paper_id], backref="reference_import_jobs")
+
+
+class PaperReferenceEdge(Base):
+    """项目内论文引用边：source paper cites target paper。"""
+    __tablename__ = "paper_reference_edges"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    source_paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False, index=True)
+    target_paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False, index=True)
+    parsed_reference_id = Column(Integer, ForeignKey("parsed_references.id"), nullable=True)
+    reference_candidate_id = Column(Integer, ForeignKey("reference_candidates.id"), nullable=True)
+    relation_type = Column(String, default="cites")
+    confidence = Column(String, nullable=True)
+    source = Column(String, default="reference_import")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    project = relationship("Project")
+    source_paper = relationship("Paper", foreign_keys=[source_paper_id], backref="outgoing_reference_edges")
+    target_paper = relationship("Paper", foreign_keys=[target_paper_id], backref="incoming_reference_edges")
+    parsed_reference = relationship("ParsedReference")
+    reference_candidate = relationship("ReferenceCandidate")
+
+
+class KGEntity(Base):
+    """知识图谱实体：方法、数据集、指标等规范化实体。"""
+    __tablename__ = "kg_entities"
+    id = Column(Integer, primary_key=True, index=True)
+    entity_type = Column(String, nullable=False, index=True)  # Paper/Method/Dataset/Metric/Task/Evaluation/Claim/Limitation
+    display_name = Column(String, nullable=False)
+    canonical_name = Column(String, nullable=False, index=True)
+    aliases = Column(Text, nullable=True)  # JSON list
+    domain = Column(String, nullable=True)
+    version = Column(String, nullable=True)
+    meta_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class KGStatement(Base):
+    """知识图谱事实声明：statement-based graph 的核心层。"""
+    __tablename__ = "kg_statements"
+    id = Column(Integer, primary_key=True, index=True)
+    statement_type = Column(String, nullable=False, index=True)  # relation/result/claim/limitation
+    subject_entity_id = Column(Integer, ForeignKey("kg_entities.id"), nullable=True)
+    predicate = Column(String, nullable=False, index=True)
+    object_entity_id = Column(Integer, ForeignKey("kg_entities.id"), nullable=True)
+    value_num = Column(String, nullable=True)  # 统一存可序列化数值文本，避免 SQLite 浮点比较差异
+    value_text = Column(Text, nullable=True)
+    unit = Column(String, nullable=True)
+    qualifiers_json = Column(Text, nullable=True)  # JSON: split/setting/higher_is_better/mean_std 等
+    paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False, index=True)
+    confidence = Column(String, nullable=True)
+    status = Column(String, default="candidate", index=True)  # candidate/trusted/rejected
+    source_extraction_id = Column(Integer, ForeignKey("paper_extractions.id"), nullable=True)
+    conflict_key = Column(String, nullable=True, index=True)
+    conflict_note = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    paper = relationship("Paper", backref="kg_statements")
+    source_extraction = relationship("PaperExtraction", backref="kg_statements")
+    subject_entity = relationship("KGEntity", foreign_keys=[subject_entity_id])
+    object_entity = relationship("KGEntity", foreign_keys=[object_entity_id])
+
+
+class KGEvidenceLink(Base):
+    """事实声明与原文证据之间的可追溯链接。"""
+    __tablename__ = "kg_evidence_links"
+    id = Column(Integer, primary_key=True, index=True)
+    statement_id = Column(Integer, ForeignKey("kg_statements.id"), nullable=False, index=True)
+    paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False, index=True)
+    node_id = Column(Integer, ForeignKey("document_nodes.id"), nullable=True)
+    asset_id = Column(Integer, ForeignKey("assets.id"), nullable=True)
+    page = Column(Integer, nullable=True)
+    snippet = Column(Text, nullable=False)
+    support_type = Column(String, nullable=False, default="text")  # text/table/figure/ocr/caption
+    offset_start = Column(Integer, nullable=True)
+    offset_end = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    statement = relationship("KGStatement", backref="evidence_links")
+    paper = relationship("Paper")
+    node = relationship("DocumentNode")
+    asset = relationship("Asset")
+
+
+class KGCanonicalDictionary(Base):
+    """实体别名归一字典。"""
+    __tablename__ = "kg_canonical_dictionary"
+    id = Column(Integer, primary_key=True, index=True)
+    entity_type = Column(String, nullable=False, index=True)
+    canonical_name = Column(String, nullable=False, index=True)
+    alias = Column(String, nullable=False, index=True)
+    version = Column(String, nullable=True)
+    is_builtin = Column(Integer, default=1)  # 1=true, 0=false
+    meta_json = Column(Text, nullable=True)
+
+
+class SessionState(Base):
+    """会话级任务状态快照。"""
+    __tablename__ = "session_states"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(String, nullable=False, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    current_task_type = Column(
+        SQLEnum(SessionTaskType, name="sessiontasktype", native_enum=False),
+        nullable=False,
+        default=SessionTaskType.qa,
+    )
+    active_paper_ids = Column(Text, nullable=True)  # JSON list[int]
+    active_entities = Column(Text, nullable=True)  # JSON: method/dataset/metric/task
+    output_mode = Column(String, nullable=True)  # table/paragraph/report/graph
+    language = Column(String, nullable=True)
+    constraints_json = Column(Text, nullable=True)
+    latest_user_goal = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    project = relationship("Project")
+
+
+class ConversationTurn(Base):
+    """原始对话轮次，主要服务短期工作记忆。"""
+    __tablename__ = "conversation_turns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(String, nullable=False, index=True)
+    role = Column(String, nullable=False)
+    content = Column(Text, nullable=False)
+    turn_index = Column(Integer, nullable=False, index=True)
+    importance_score = Column(String, nullable=True)
+    is_archived = Column(Integer, default=0, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ConversationSummary(Base):
+    """窗口摘要/阶段摘要/检查点。"""
+    __tablename__ = "conversation_summaries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(String, nullable=False, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    summary_type = Column(
+        SQLEnum(SummaryType, name="summarytype", native_enum=False),
+        nullable=False,
+        default=SummaryType.window_summary,
+    )
+    source_turn_start = Column(Integer, nullable=True)
+    source_turn_end = Column(Integer, nullable=True)
+    summary_text = Column(Text, nullable=False)
+    structured_delta_json = Column(Text, nullable=True)
+    importance_score = Column(String, nullable=True)
+    is_archived = Column(Integer, default=0, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    project = relationship("Project")
+
+
+class MemoryItem(Base):
+    """长期可检索记忆。"""
+    __tablename__ = "memory_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    session_id = Column(String, nullable=True, index=True)
+    memory_type = Column(
+        SQLEnum(MemoryType, name="memorytype", native_enum=False),
+        nullable=False,
+        default=MemoryType.note,
+    )
+    title = Column(String, nullable=False)
+    summary_text = Column(Text, nullable=False)
+    structured_data_json = Column(Text, nullable=True)
+    source_summary_id = Column(Integer, ForeignKey("conversation_summaries.id"), nullable=True)
+    source_turn_ids = Column(Text, nullable=True)  # JSON list[int]
+    importance_score = Column(String, nullable=True)
+    confidence = Column(String, nullable=True)
+    is_pinned = Column(Integer, default=0, index=True)
+    is_deleted = Column(Integer, default=0, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    project = relationship("Project")
+    source_summary = relationship("ConversationSummary")

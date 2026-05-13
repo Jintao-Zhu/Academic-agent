@@ -321,6 +321,13 @@ class TaskRunner:
         self.db.commit()
         logger.info(f"Paper {paper.id}: wrote {evidence_count} evidence records")
 
+        # 构建论文级知识图谱（失败不影响主流程可用性）
+        try:
+            from backend.services.kg_builder import KGBuildService
+            KGBuildService(self.db).build_graph_for_paper(paper.id)
+        except Exception as kg_err:
+            logger.warning("Paper %s: KG build skipped due to error: %s", paper.id, kg_err)
+
         paper.status = 'ready'
         self.db.add(paper)
 

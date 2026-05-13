@@ -191,6 +191,17 @@ def delete_paper(paper_id: int, db: Session = Depends(get_db)):
 
     # 删除抽取结果
     db.query(models.PaperExtraction).filter(models.PaperExtraction.paper_id == paper_id).delete()
+    db.query(models.PaperReferenceEdge).filter(
+        (models.PaperReferenceEdge.source_paper_id == paper_id) |
+        (models.PaperReferenceEdge.target_paper_id == paper_id)
+    ).delete(synchronize_session=False)
+    db.query(models.ReferenceCandidate).filter(models.ReferenceCandidate.source_paper_id == paper_id).delete(synchronize_session=False)
+    db.query(models.ParsedReference).filter(models.ParsedReference.source_paper_id == paper_id).delete(synchronize_session=False)
+    db.query(models.ReferenceImportJob).filter(models.ReferenceImportJob.source_paper_id == paper_id).delete(synchronize_session=False)
+    st_ids = [sid for (sid,) in db.query(models.KGStatement.id).filter(models.KGStatement.paper_id == paper_id).all()]
+    if st_ids:
+        db.query(models.KGEvidenceLink).filter(models.KGEvidenceLink.statement_id.in_(st_ids)).delete(synchronize_session=False)
+    db.query(models.KGStatement).filter(models.KGStatement.paper_id == paper_id).delete(synchronize_session=False)
     # 删除任务
     db.query(models.ParseTask).filter(models.ParseTask.paper_id == paper_id).delete()
 
@@ -444,6 +455,13 @@ def re_extract_paper(paper_id: int, db: Session = Depends(get_db)):
             )
             db.add(evidence)
     db.commit()
+
+    # 抽取刷新后同步刷新 KG
+    try:
+        from backend.services.kg_builder import KGBuildService
+        KGBuildService(db).build_graph_for_paper(paper_id)
+    except Exception:
+        pass
 
     return _convert_extraction(paper_extraction, db)
 

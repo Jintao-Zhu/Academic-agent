@@ -70,10 +70,10 @@ export function RagTab({ projectId, scenario }: RagTabProps) {
 
   return (
     <div className="flex flex-col h-[600px] bg-white/40 backdrop-blur-xl rounded-2xl border border-white/20 shadow-sm overflow-hidden">
-      {/* 索引提示栏 */}
+      {/* 知识库构建提示栏 */}
       <div className="px-5 py-2.5 bg-amber-50/80 border-b border-amber-100 flex items-center justify-between">
         <p className="text-xs text-amber-700">
-          首次使用前，请先对项目文献进行向量索引。
+          首次使用前，请先构建项目知识库索引，问答将严格基于知识库证据。
         </p>
         <button
           onClick={() => indexMutation.mutate()}
@@ -81,7 +81,7 @@ export function RagTab({ projectId, scenario }: RagTabProps) {
           className="text-xs font-bold text-amber-600 hover:text-amber-800 disabled:opacity-50 flex items-center gap-1"
         >
           {indexMutation.isPending && <Loader2 className="w-3 h-3 animate-spin" />}
-          {indexMutation.isSuccess ? '已索引' : '立即索引'}
+          {indexMutation.isSuccess ? '知识库已构建' : '构建知识库'}
         </button>
       </div>
 
@@ -93,10 +93,10 @@ export function RagTab({ projectId, scenario }: RagTabProps) {
               <Sparkles className="w-8 h-8" />
             </div>
             <h3 className="text-xl font-bold text-gray-900 mb-2">
-              文献知识库已连接
+              专业知识库问答
             </h3>
             <p className="text-sm text-gray-500 mb-8 max-w-xl leading-6">
-              AI Agent 已准备就绪，将严格基于已解析的文献库回答问题。你可以直接点击下面的高价值问题开始对话。
+              AI Agent 已准备就绪，将严格基于项目内文献证据回答，证据不足时会明确拒答，减少幻觉。你可以直接点击下面的问题开始对话。
             </p>
             <div className="flex flex-col gap-3 w-full max-w-2xl">
               {starterQuestions.map((question) => (

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { FileUp, FileText, Grid3X3, Target, MessageSquare, ArrowLeft, Loader2, Play, Sparkles } from 'lucide-react'
+import { FileUp, FileText, Grid3X3, Target, MessageSquare, ArrowLeft, BookOpen, Loader2, Play, Sparkles, Search } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
@@ -10,6 +10,8 @@ import { ImportModal } from '@/components/project/ImportModal'
 import { MatrixTab } from '@/components/project/MatrixTab'
 import { GapTab } from '@/components/project/GapTab'
 import { RagTab } from '@/components/project/RagTab'
+import { KGTab } from '@/components/project/KGTab'
+import { ReferenceImportDialog } from '@/components/project/ReferenceImportDialog'
 import { SCENARIO_UI_CONFIG } from '@/config/scenarioConfig'
 import { apiClient } from '@/api/client'
 import { PaperStatus, ProjectScenario, TaskStatus } from '@/types/api'
@@ -17,6 +19,7 @@ import type { PaperResponse } from '@/types/api'
 
 const TABS = [
   { id: 'papers', label: '文献列表', icon: FileText },
+  { id: 'kg', label: '知识图谱', icon: Sparkles },
   { id: 'matrix', label: '对比矩阵', icon: Grid3X3 },
   { id: 'gap', label: 'Gap 分析', icon: Target },
   { id: 'rag', label: '跨文献对话', icon: MessageSquare },
@@ -34,10 +37,11 @@ function statusBadge(status: PaperStatus) {
   }
 }
 
-function PaperRow({ paper, projectId }: { paper: PaperResponse; projectId: number }) {
+function PaperRow({ paper, projectId, onImported }: { paper: PaperResponse; projectId: number; onImported: () => void }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [taskId, setTaskId] = useState<number | null>(null)
+  const [isReferenceOpen, setIsReferenceOpen] = useState(false)
 
   const parseMutation = useMutation({
     mutationFn: () => apiClient.parsePaper(paper.id),
@@ -63,8 +67,10 @@ function PaperRow({ paper, projectId }: { paper: PaperResponse; projectId: numbe
     paper.status === PaperStatus.Queued ||
     parseMutation.isPending ||
     (task && task.status === TaskStatus.Running)
+  const canDiscoverReferences = paper.status === PaperStatus.Ready || paper.status === PaperStatus.NeedsReview
 
   return (
+    <>
     <div className="flex items-center justify-between p-4 hover:bg-gray-50 transition-colors">
       <div
         className="flex items-center gap-4 flex-1 cursor-pointer"
@@ -92,9 +98,26 @@ function PaperRow({ paper, projectId }: { paper: PaperResponse; projectId: numbe
             <Play className="w-4 h-4" />
           </button>
         )}
+        {canDiscoverReferences && (
+          <button
+            onClick={() => setIsReferenceOpen(true)}
+            className="p-1.5 text-gray-400 hover:text-primary transition-colors"
+            title="发现 arXiv 参考文献"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+        )}
         {isProcessing && <Loader2 className="w-4 h-4 animate-spin text-primary" />}
       </div>
     </div>
+    <ReferenceImportDialog
+      isOpen={isReferenceOpen}
+      projectId={projectId}
+      paper={paper}
+      onClose={() => setIsReferenceOpen(false)}
+      onImported={onImported}
+    />
+    </>
   )
 }
 
@@ -149,6 +172,7 @@ export default function ProjectDetailPage() {
   }
 
   const readyCount = papers?.items?.filter((p: PaperResponse) => p.status === PaperStatus.Ready).length ?? 0
+  const paperIds = papers?.items?.map((p: PaperResponse) => p.id) ?? []
   const hasReadyPapers = readyCount > 0
   const currentScenario = project?.scenario ?? ProjectScenario.General
   const scenarioConfig = SCENARIO_UI_CONFIG[currentScenario]
@@ -168,14 +192,19 @@ export default function ProjectDetailPage() {
             </h1>
           </div>
 
-          {activeTab === 'papers' && (
-            <div className="flex items-center gap-2">
-              {importMutation.isPending && <Loader2 className="w-4 h-4 animate-spin text-primary" />}
-              <Button className="gap-2" onClick={() => setIsImportOpen(true)} disabled={importMutation.isPending}>
-                <FileUp className="w-4 h-4" /> 上传 PDF
-              </Button>
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            <Button variant="outline" className="gap-2" onClick={() => navigate(`/projects/${pid}/knowledge-base`)}>
+              <BookOpen className="w-4 h-4" /> 项目知识库
+            </Button>
+            {activeTab === 'papers' && (
+              <>
+                {importMutation.isPending && <Loader2 className="w-4 h-4 animate-spin text-primary" />}
+                <Button className="gap-2" onClick={() => setIsImportOpen(true)} disabled={importMutation.isPending}>
+                  <FileUp className="w-4 h-4" /> 上传 PDF
+                </Button>
+              </>
+            )}
+          </div>
         </div>
 
         <div className={`ml-11 flex items-center gap-3 px-4 py-2.5 rounded-lg border ${scenarioConfig.bg} ${scenarioConfig.border}`}>
@@ -264,7 +293,12 @@ export default function ProjectDetailPage() {
             {papers && papers.items.length > 0 && (
               <div className="divide-y divide-gray-100">
                 {papers.items.map((paper: PaperResponse) => (
-                  <PaperRow key={paper.id} paper={paper} projectId={pid} />
+                  <PaperRow
+                    key={paper.id}
+                    paper={paper}
+                    projectId={pid}
+                    onImported={() => queryClient.invalidateQueries({ queryKey: ['papers', pid] })}
+                  />
                 ))}
               </div>
             )}
@@ -275,6 +309,8 @@ export default function ProjectDetailPage() {
         )}
 
         {activeTab === 'matrix' && <MatrixTab projectId={pid} scenario={currentScenario} />}
+
+        {activeTab === 'kg' && <KGTab projectId={pid} paperIds={paperIds} />}
 
         {activeTab === 'gap' && <GapTab projectId={pid} scenario={currentScenario} />}
 

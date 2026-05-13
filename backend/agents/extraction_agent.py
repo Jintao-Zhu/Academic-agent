@@ -21,6 +21,9 @@ BASE_EXTRACTION_PROMPT = """
 6. 如果某个维度在当前片段中无法确认，summary 留空字符串，evidence 留空数组
 7. 不要编造不存在的 asset_id 或 node_id
 8. 表格（[TABLE ...]）包含完整数据内容，请仔细阅读表中的数值信息，将关键数据写入 summary 和 evidence
+9. 对于 metrics 维度，summary 尽量包含方法名、数据集名、主指标名、数值、评测设置（split/setting）以及是否与 baseline 对比
+10. 如果能明确识别出“方法-数据集-指标-数值”组合，请优先写成完整实验事实，不要只写笼统描述
+11. 对于 result 型事实，evidence 中优先引用包含数值的表格行或明确给出数值的正文句子
 
 请严格输出如下 JSON：
 {

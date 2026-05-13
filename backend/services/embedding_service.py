@@ -1,14 +1,43 @@
-"""嵌入服务：将文本转换为向量表示
+"""嵌入服务：将文本转换为向量表示。
 
-当前为占位实现（哈希向量），后续可替换为 OpenAI / sentence-transformers 等真实模型。
+默认使用哈希向量（便于本地快速启动）。当安装了 sentence-transformers 并设置
+EMBEDDING_PROVIDER=sentence-transformers 时，自动切换到真实语义向量。
 """
 import hashlib
 import json
+import logging
+import os
 from typing import List
 
 
+logger = logging.getLogger("structura.embedding")
+
+
 EMBEDDING_DIM = 128
-EMBEDDING_MODEL = "placeholder-v1"
+EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "hash").strip().lower()
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+
+_st_model = None
+
+
+def _get_st_model():
+    """惰性加载 sentence-transformers 模型，失败时返回 None。"""
+    global _st_model
+    if _st_model is not None:
+        return _st_model
+    try:
+        from sentence_transformers import SentenceTransformer
+
+        _st_model = SentenceTransformer(EMBEDDING_MODEL)
+        logger.info("Loaded sentence-transformers model: %s", EMBEDDING_MODEL)
+        return _st_model
+    except Exception as exc:
+        logger.warning(
+            "Failed to load sentence-transformers model (%s), fallback to hash embedding: %s",
+            EMBEDDING_MODEL,
+            exc,
+        )
+        return None
 
 
 def _hash_embed(text: str) -> List[float]:
@@ -27,11 +56,21 @@ def _hash_embed(text: str) -> List[float]:
 
 def embed_texts(texts: List[str]) -> List[List[float]]:
     """批量嵌入文本，返回向量列表"""
+    if EMBEDDING_PROVIDER in {"sentence-transformers", "st", "sbert"}:
+        model = _get_st_model()
+        if model is not None:
+            vectors = model.encode(texts, normalize_embeddings=True).tolist()
+            return [[float(x) for x in vec] for vec in vectors]
     return [_hash_embed(t) for t in texts]
 
 
 def embed_single(text: str) -> List[float]:
     """嵌入单条文本"""
+    if EMBEDDING_PROVIDER in {"sentence-transformers", "st", "sbert"}:
+        model = _get_st_model()
+        if model is not None:
+            vec = model.encode([text], normalize_embeddings=True)[0].tolist()
+            return [float(x) for x in vec]
     return _hash_embed(text)
 
 

@@ -1,19 +1,23 @@
-"""RAG 服务：索引构建 + 检索问答
-
-核心流程：
-1. index_paper: DocumentNode.content → 切 chunk → 嵌入 → 写入 vector_documents
-2. query: 问题嵌入 → 余弦相似度检索 → LLM 生成答案 + sources
-"""
+"""RAG 服务：图谱优先 + 向量补充 + 受约束生成。"""
 import logging
+import os
+import re
 from typing import List, Dict, Optional
 from sqlalchemy.orm import Session
 
 from backend import models
 from backend.services.embedding_service import (
     embed_texts, embed_single, cosine_similarity,
-    serialize_vector, deserialize_vector, EMBEDDING_MODEL,
+    serialize_vector, deserialize_vector, EMBEDDING_MODEL, EMBEDDING_PROVIDER,
 )
 from backend.services.llm_client import LLMClient
+from backend.services.kg_service import KGService
+from backend.services.evidence_packer import EvidencePacker
+from backend.services.session_state_service import SessionStateService
+from backend.services.conversation_memory_service import ConversationMemoryService
+from backend.services.conversation_summarizer import ConversationSummarizer
+from backend.services.memory_store import MemoryStore
+from backend.services.context_manager import ContextManager
 
 logger = logging.getLogger("structura.rag")
 
@@ -21,6 +25,9 @@ logger = logging.getLogger("structura.rag")
 CHUNK_MAX_CHARS = 512
 # 检索时返回的最大数量
 TOP_K = 5
+# 最低相似度阈值（避免低质量命中导致幻觉）
+_default_min_score = "-1.0" if EMBEDDING_PROVIDER == "hash" else "0.2"
+MIN_RETRIEVAL_SCORE = float(os.getenv("RAG_MIN_RETRIEVAL_SCORE", _default_min_score))
 
 
 def _chunk_text(text: str, max_chars: int = CHUNK_MAX_CHARS) -> List[str]:
@@ -139,8 +146,126 @@ class RAGSource:
         self.paper_title = paper_title
 
 
-def query_project(db: Session, project_id: int, question: str,
-                  top_k: int = TOP_K) -> Dict:
+def _classify_question(question: str) -> str:
+    q = (question or "").lower()
+    if any(k in q for k in ["compare", "对比", "差异", "better", "vs"]):
+        return "comparison"
+    if any(k in q for k in ["limit", "局限", "缺点", "gap", "不足"]):
+        return "limitation_gap"
+    if any(k in q for k in ["why", "原因", "解释", "原理"]):
+        return "explanation"
+    return "factual_lookup"
+
+
+def _link_entities_from_question(db: Session, question: str) -> List[Dict]:
+    q = (question or "").lower()
+    tokens = [t for t in re.split(r"[^a-zA-Z0-9\-\u4e00-\u9fff]+", q) if len(t) >= 2]
+    entities = db.query(models.KGEntity).all()
+    linked = []
+    for ent in entities:
+        hit = 0
+        name = (ent.canonical_name or "").lower()
+        display = (ent.display_name or "").lower()
+        for t in tokens:
+            if t in name or t in display:
+                hit += 1
+        if hit > 0:
+            linked.append({
+                "id": ent.id,
+                "entity_type": ent.entity_type,
+                "canonical_name": ent.canonical_name,
+                "display_name": ent.display_name,
+                "score": hit,
+            })
+    linked.sort(key=lambda x: x["score"], reverse=True)
+    return linked[:10]
+
+
+def _vector_retrieve(db: Session, paper_ids: List[int], question: str, top_k: int) -> List[Dict]:
+    vdocs = (
+        db.query(models.VectorDocument)
+        .filter(models.VectorDocument.paper_id.in_(paper_ids))
+        .all()
+    )
+    if not vdocs:
+        return []
+
+    q_vec = embed_single(question)
+    scored = []
+    for vd in vdocs:
+        if not vd.embedding_vector:
+            continue
+        doc_vec = deserialize_vector(vd.embedding_vector)
+        score = cosine_similarity(q_vec, doc_vec)
+        scored.append((vd, score))
+    scored.sort(key=lambda x: x[1], reverse=True)
+    filtered = [(vd, score) for vd, score in scored if score >= MIN_RETRIEVAL_SCORE]
+    top = filtered[:top_k]
+
+    paper_map = {}
+    if top:
+        pids = list({vd.paper_id for vd, _ in top})
+        papers = db.query(models.Paper).filter(models.Paper.id.in_(pids)).all()
+        paper_map = {p.id: p.title for p in papers}
+
+    sources = []
+    for vd, score in top:
+        sources.append({
+            "paper_id": vd.paper_id,
+            "paper_title": paper_map.get(vd.paper_id, ""),
+            "node_id": vd.node_id,
+            "page": vd.page,
+            "content": vd.content,
+            "score": round(score, 4),
+            "source_type": getattr(vd, 'source_type', 'text') or 'text',
+            "asset_id": getattr(vd, 'asset_id', None),
+            "caption": getattr(vd, 'caption', None),
+        })
+    return sources
+
+
+def _ensure_project_index(db: Session, paper_ids: List[int]) -> Dict[str, int]:
+    """确保项目内可解析论文已建立向量索引。"""
+    indexed_papers = 0
+    indexed_chunks = 0
+    for paper_id in paper_ids:
+        has_index = (
+            db.query(models.VectorDocument.id)
+            .filter(models.VectorDocument.paper_id == paper_id)
+            .first()
+            is not None
+        )
+        if has_index:
+            continue
+
+        has_nodes = (
+            db.query(models.DocumentNode.id)
+            .filter(models.DocumentNode.paper_id == paper_id)
+            .first()
+            is not None
+        )
+        if not has_nodes:
+            continue
+
+        chunks = index_paper(db, paper_id)
+        if chunks > 0:
+            indexed_papers += 1
+            indexed_chunks += chunks
+
+    return {"indexed_papers": indexed_papers, "indexed_chunks": indexed_chunks}
+
+
+def query_project(
+    db: Session,
+    project_id: int,
+    question: str,
+    top_k: int = TOP_K,
+    session_id: Optional[str] = None,
+    current_task_type: Optional[str] = None,
+    output_mode: Optional[str] = None,
+    language: Optional[str] = None,
+    constraints: Optional[Dict] = None,
+) -> Dict:
     """在项目范围内检索并回答问题
 
     返回:
@@ -157,58 +282,127 @@ def query_project(db: Session, project_id: int, question: str,
     if not paper_ids:
         return {"answer": "该项目下暂无论文。", "sources": []}
 
-    # 获取所有向量文档
-    vdocs = (
-        db.query(models.VectorDocument)
-        .filter(models.VectorDocument.paper_id.in_(paper_ids))
-        .all()
+    auto_index_stats = _ensure_project_index(db, paper_ids)
+
+    context_pack = None
+    turn_service = ConversationMemoryService(db)
+    summary_service = ConversationSummarizer(db)
+    state_service = SessionStateService(db)
+    memory_store = MemoryStore(db)
+    context_manager = ContextManager(db)
+
+    if session_id:
+        turn_service.append_turn(session_id=session_id, role="user", content=question)
+        state_delta = {
+            "latest_user_goal": question,
+            "current_task_type": current_task_type or "qa",
+        }
+        if output_mode:
+            state_delta["output_mode"] = output_mode
+        if language:
+            state_delta["language"] = language
+        if constraints:
+            state_delta["constraints"] = constraints
+        state_service.apply_state_delta(session_id=session_id, project_id=project_id, delta=state_delta)
+
+        if summary_service.should_summarize(session_id):
+            summary_service.summarize_turn_window(session_id=session_id, project_id=project_id)
+            summary_service.merge_summaries_into_checkpoint(project_id=project_id, session_id=session_id)
+
+        context_pack = context_manager.build_llm_context(
+            session_id=session_id,
+            project_id=project_id,
+            user_query=question,
+            top_k_memories=5,
+            top_k_evidence=top_k,
+        )
+
+    qtype = _classify_question(question)
+    linked_entities = _link_entities_from_question(db, question)
+
+    kg = KGService(db)
+    graph_statements = kg.query_trusted_statements(project_id=project_id, question=question, top_k=max(8, top_k * 2))
+
+    sources = _vector_retrieve(db, paper_ids, question, top_k)
+
+    if not graph_statements and not sources:
+        return {
+            "answer": "当前证据不足，无法确定。请先构建索引或知识图谱。",
+            "sources": [],
+            "evidence_pack": None,
+            "graph_statements": [],
+            "retrieval_stats": {
+                "auto_indexed_papers": auto_index_stats["indexed_papers"],
+                "auto_indexed_chunks": auto_index_stats["indexed_chunks"],
+                "vector_sources": 0,
+                "graph_statements": 0,
+                "min_retrieval_score": MIN_RETRIEVAL_SCORE,
+            },
+        }
+
+    evidence_pack = EvidencePacker.build_evidence_pack(
+        query=question,
+        linked_entities=linked_entities,
+        statements=graph_statements,
+        passages=sources,
     )
-    if not vdocs:
-        return {"answer": "项目下的论文尚未建立索引，请先执行 index。", "sources": []}
 
-    # 嵌入问题
-    q_vec = embed_single(question)
-
-    # 计算相似度
-    scored = []
-    for vd in vdocs:
-        if not vd.embedding_vector:
-            continue
-        doc_vec = deserialize_vector(vd.embedding_vector)
-        score = cosine_similarity(q_vec, doc_vec)
-        scored.append((vd, score))
-
-    # 按相似度降序排列
-    scored.sort(key=lambda x: x[1], reverse=True)
-    top = scored[:top_k]
-
-    if not top:
-        return {"answer": "未找到相关内容。", "sources": []}
-
-    # 取 paper_title 映射
-    paper_map = {}
-    if top:
-        pids = list({vd.paper_id for vd, _ in top})
-        papers = db.query(models.Paper).filter(models.Paper.id.in_(pids)).all()
-        paper_map = {p.id: p.title for p in papers}
-
-    # 构建 sources
-    sources = []
-    for vd, score in top:
-        sources.append({
-            "paper_id": vd.paper_id,
-            "paper_title": paper_map.get(vd.paper_id, ""),
-            "node_id": vd.node_id,
-            "page": vd.page,
-            "content": vd.content,
-            "score": round(score, 4),
-            "source_type": getattr(vd, 'source_type', 'text') or 'text',
-            "asset_id": getattr(vd, 'asset_id', None),
-            "caption": getattr(vd, 'caption', None),
-        })
-
-    # 使用 LLM 生成回答
     llm = LLMClient()
-    answer = llm.answer_with_sources(question, sources)
+    if context_pack:
+        answer = llm.answer_with_context_pack(question, context_pack, evidence_pack, qtype)
+    else:
+        answer = llm.answer_with_evidence_pack(question, evidence_pack, qtype)
 
-    return {"answer": answer, "sources": sources}
+    if session_id:
+        turn_service.append_turn(session_id=session_id, role="assistant", content=answer)
+
+        # 对比/Gap/阶段总结类问答产出写入长期记忆
+        if qtype in ("comparison", "limitation_gap", "explanation"):
+            memory_store.write_memory_item(
+                project_id=project_id,
+                session_id=session_id,
+                memory_type=models.MemoryType.conclusion.value,
+                title=f"{qtype}_result",
+                summary_text=answer[:800],
+                structured_data={
+                    "question": question,
+                    "qtype": qtype,
+                    "graph_statements": len(graph_statements),
+                    "vector_sources": len(sources),
+                },
+                importance_score=0.75,
+                confidence=0.65,
+                is_pinned=False,
+            )
+
+        # 用户明确传入的约束写入长期记忆
+        if constraints:
+            memory_store.write_memory_item(
+                project_id=project_id,
+                session_id=session_id,
+                memory_type=models.MemoryType.filter_constraint.value,
+                title="query_constraints",
+                summary_text=str(constraints),
+                structured_data=constraints,
+                importance_score=0.85,
+                confidence=0.9,
+                is_pinned=False,
+            )
+
+        memory_store.compact_memories(project_id=project_id)
+        memory_store.prune_low_value_memories(project_id=project_id)
+
+    return {
+        "answer": answer,
+        "sources": sources,
+        "evidence_pack": evidence_pack,
+        "graph_statements": graph_statements,
+        "context_pack": context_pack,
+        "retrieval_stats": {
+            "auto_indexed_papers": auto_index_stats["indexed_papers"],
+            "auto_indexed_chunks": auto_index_stats["indexed_chunks"],
+            "vector_sources": len(sources),
+            "graph_statements": len(graph_statements),
+            "min_retrieval_score": MIN_RETRIEVAL_SCORE,
+        },
+    }

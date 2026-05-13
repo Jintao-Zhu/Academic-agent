@@ -205,6 +205,84 @@ class LLMClient:
             logger.error(f"answer_with_sources failed: {e}")
             return f"回答生成失败: {str(e)}"
 
+    def answer_with_evidence_pack(self, question: str, evidence_pack: Dict, question_type: str = "factual_lookup") -> str:
+        """基于 evidence pack 的受约束回答。
+
+        约束：
+        - 只能引用证据包中的事实与片段
+        - 证据不足时必须明确不足
+        - 发现冲突时必须指出冲突
+        """
+        statements = (evidence_pack or {}).get("statements", [])
+        passages = (evidence_pack or {}).get("vector_passages", [])
+
+        if self.provider == "mock":
+            if not statements and not passages:
+                return "当前证据不足，无法确定。"
+            return f"这是图谱增强回答（{question_type}）。图谱命中 {len(statements)} 条，向量命中 {len(passages)} 条。"
+
+        prompt = f"""你是学术问答助手。请严格根据 Evidence Pack 回答，不可超出证据自由补充事实。
+
+问题类型: {question_type}
+用户问题: {question}
+
+Evidence Pack:
+{evidence_pack.get('prompt_context', '')}
+
+强约束规则:
+1) 只能使用 Evidence Pack 中出现的论文事实、结果、指标和数据集。
+2) 若关键事实证据不足，必须回答“当前证据不足，无法确定”。
+3) 若证据中存在冲突，必须显式说明冲突点，不可擅自裁决。
+4) 回答中的关键结论尽量标注证据来源（paper/page/node/asset）。
+5) 禁止编造未出现在证据包中的具体数值与结论。
+"""
+        try:
+            messages = [{"role": "user", "content": prompt}]
+            return self._call_llm(messages)
+        except Exception as e:
+            logger.error(f"answer_with_evidence_pack failed: {e}")
+            return "当前证据不足，无法确定。"
+
+    def answer_with_context_pack(
+        self,
+        question: str,
+        context_pack: Dict,
+        evidence_pack: Dict,
+        question_type: str = "factual_lookup",
+    ) -> str:
+        """结合上下文包 + 证据包进行受约束回答。"""
+        if self.provider == "mock":
+            return (
+                f"这是上下文增强回答（{question_type}）。"
+                f"记忆命中 {len((context_pack or {}).get('retrieved_memories', []))} 条，"
+                f"图谱命中 {len((evidence_pack or {}).get('statements', []))} 条。"
+            )
+
+        prompt = f"""你是学术问答助手。请结合 Context Pack 和 Evidence Pack 回答问题。
+
+问题类型: {question_type}
+用户问题: {question}
+
+Context Pack:
+{(context_pack or {}).get('final_prompt_context', '')}
+
+Evidence Pack:
+{(evidence_pack or {}).get('prompt_context', '')}
+
+硬性规则:
+1) 事实结论优先依据 Evidence Pack，Context Pack 主要用于任务状态和历史意图。
+2) 若关键证据不足，必须明确回答“当前证据不足，无法确定”。
+3) 不得重复展开冗余历史聊天原文，优先使用摘要和结构化状态。
+4) 若证据冲突，必须指出冲突点。
+5) 回答尽量给出可追溯来源（paper/page/node/asset）。
+"""
+        try:
+            messages = [{"role": "user", "content": prompt}]
+            return self._call_llm(messages)
+        except Exception as e:
+            logger.error(f"answer_with_context_pack failed: {e}")
+            return "当前证据不足，无法确定。"
+
     def _mock_extract_4d(
         self,
         text: str,
