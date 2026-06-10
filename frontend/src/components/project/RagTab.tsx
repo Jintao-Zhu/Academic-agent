@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import { Send, Bot, User, Loader2, Sparkles, MessageSquare } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Send, Bot, User, Loader2, Sparkles, MessageSquare, Database } from 'lucide-react'
 import { RagMessage } from './RagMessage'
 import { apiClient } from '@/api/client'
 import { SCENARIO_UI_CONFIG } from '@/config/scenarioConfig'
 import { ProjectScenario } from '@/types/api'
+import type { PaperResponse } from '@/types/api'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -18,17 +19,43 @@ interface ChatMessage {
     source_type: 'text' | 'figure' | 'table'
     caption: string | null
   }[]
+  retrievalStats?: Record<string, unknown> | null
 }
 
 interface RagTabProps {
   projectId: number
   scenario: ProjectScenario
+  sessionId: string
+  papers?: PaperResponse[]
 }
 
-export function RagTab({ projectId, scenario }: RagTabProps) {
+function formatRetrievalStats(stats?: Record<string, unknown> | null) {
+  if (!stats) return ''
+  const vectorSources = Number(stats.vector_sources ?? 0)
+  const graphStatements = Number(stats.graph_statements ?? 0)
+  const candidateChunks = Number(stats.candidate_chunks ?? 0)
+  const filteredChunks = Number(stats.filtered_chunks ?? 0)
+  const indexedPapers = Number(stats.auto_indexed_papers ?? 0)
+  const indexedChunks = Number(stats.auto_indexed_chunks ?? 0)
+  const mode = String(stats.retrieval_mode ?? 'hybrid')
+  return `${mode} · 向量证据 ${vectorSources} 条 · 图谱事实 ${graphStatements} 条 · 候选 ${candidateChunks}/${filteredChunks} 块 · 本轮自动索引 ${indexedPapers} 篇/${indexedChunks} 块`
+}
+
+const SOURCE_OPTIONS = [
+  { id: 'text', label: '文本' },
+  { id: 'figure', label: '图' },
+  { id: 'table', label: '表' },
+] as const
+
+export function RagTab({ projectId, scenario, sessionId, papers = [] }: RagTabProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
+  const [topK, setTopK] = useState(5)
+  const [retrievalMode, setRetrievalMode] = useState<'hybrid' | 'vector'>('hybrid')
+  const [sourceTypes, setSourceTypes] = useState<Array<'text' | 'figure' | 'table'>>(['text', 'figure', 'table'])
+  const [paperFilter, setPaperFilter] = useState<number | 'all'>('all')
   const bottomRef = useRef<HTMLDivElement>(null)
+  const queryClient = useQueryClient()
   const config = SCENARIO_UI_CONFIG[scenario]
   const starterQuestions = config.ragStarterQuestions
 
@@ -38,7 +65,18 @@ export function RagTab({ projectId, scenario }: RagTabProps) {
 
   const queryMutation = useMutation({
     mutationFn: (question: string) =>
-      apiClient.queryRAG(projectId, { question, top_k: 5 }),
+      apiClient.queryRAG(projectId, {
+        question,
+        top_k: topK,
+        paper_ids: paperFilter === 'all' ? undefined : [paperFilter],
+        source_types: sourceTypes.length === SOURCE_OPTIONS.length ? undefined : sourceTypes,
+        retrieval_mode: retrievalMode,
+        session_id: sessionId,
+        current_task_type: 'qa',
+        output_mode: 'paragraph',
+        language: 'zh',
+        constraints: { need_evidence: true },
+      }),
     onSuccess: (data) => {
       const sources = data.sources.map((s, i) => ({
         id: i + 1,
@@ -51,8 +89,12 @@ export function RagTab({ projectId, scenario }: RagTabProps) {
       }))
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: data.answer, sources },
+        { role: 'assistant', content: data.answer, sources, retrievalStats: data.retrieval_stats },
       ])
+      queryClient.invalidateQueries({ queryKey: ['context-state', projectId, sessionId] })
+      queryClient.invalidateQueries({ queryKey: ['context-recent', sessionId] })
+      queryClient.invalidateQueries({ queryKey: ['context-summaries', sessionId] })
+      queryClient.invalidateQueries({ queryKey: ['context-memories', projectId, sessionId] })
     },
   })
 
@@ -68,12 +110,22 @@ export function RagTab({ projectId, scenario }: RagTabProps) {
     queryMutation.mutate(q)
   }
 
+  const toggleSourceType = (sourceType: 'text' | 'figure' | 'table') => {
+    setSourceTypes((current) => {
+      if (current.includes(sourceType) && current.length > 1) {
+        return current.filter((item) => item !== sourceType)
+      }
+      if (current.includes(sourceType)) return current
+      return [...current, sourceType]
+    })
+  }
+
   return (
     <div className="flex flex-col h-[600px] bg-white/40 backdrop-blur-xl rounded-2xl border border-white/20 shadow-sm overflow-hidden">
       {/* 知识库构建提示栏 */}
-      <div className="px-5 py-2.5 bg-amber-50/80 border-b border-amber-100 flex items-center justify-between">
+      <div className="px-5 py-2.5 bg-amber-50/80 border-b border-amber-100 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <p className="text-xs text-amber-700">
-          首次使用前，请先构建项目知识库索引，问答将严格基于知识库证据。
+          当前使用混合检索：语义向量 + 关键词覆盖共同排序，回答会严格基于命中的知识库证据。
         </p>
         <button
           onClick={() => indexMutation.mutate()}
@@ -83,6 +135,65 @@ export function RagTab({ projectId, scenario }: RagTabProps) {
           {indexMutation.isPending && <Loader2 className="w-3 h-3 animate-spin" />}
           {indexMutation.isSuccess ? '知识库已构建' : '构建知识库'}
         </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 border-b border-gray-100 bg-white/70 px-5 py-3 text-xs">
+        <label className="flex items-center gap-2 text-gray-600">
+          模式
+          <select
+            value={retrievalMode}
+            onChange={(e) => setRetrievalMode(e.target.value as 'hybrid' | 'vector')}
+            className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-primary/20"
+          >
+            <option value="hybrid">混合检索</option>
+            <option value="vector">仅向量</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-gray-600">
+          Top K
+          <select
+            value={topK}
+            onChange={(e) => setTopK(Number(e.target.value))}
+            className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-primary/20"
+          >
+            {[3, 5, 8, 12].map((value) => (
+              <option key={value} value={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-gray-600">
+          论文
+          <select
+            value={paperFilter}
+            onChange={(e) => setPaperFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+            className="h-8 max-w-56 rounded-lg border border-gray-200 bg-white px-2 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-primary/20"
+          >
+            <option value="all">全部论文</option>
+            {papers.map((paper) => (
+              <option key={paper.id} value={paper.id}>{paper.title}</option>
+            ))}
+          </select>
+        </label>
+        <div className="flex items-center gap-1 text-gray-600">
+          证据
+          {SOURCE_OPTIONS.map((item) => {
+            const active = sourceTypes.includes(item.id)
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => toggleSourceType(item.id)}
+                className={`rounded-lg border px-2.5 py-1.5 font-medium transition-colors ${
+                  active
+                    ? 'border-primary/30 bg-primary/10 text-primary'
+                    : 'border-gray-200 bg-white text-gray-400'
+                }`}
+              >
+                {item.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {/* 消息区 */}
@@ -130,7 +241,15 @@ export function RagTab({ projectId, scenario }: RagTabProps) {
                   {msg.content}
                 </div>
               ) : (
-                <RagMessage content={msg.content} sources={msg.sources ?? []} />
+                <div className="space-y-2">
+                  <RagMessage content={msg.content} sources={msg.sources ?? []} />
+                  {msg.retrievalStats && (
+                    <div className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-[11px] text-gray-500">
+                      <Database className="h-3 w-3" />
+                      {formatRetrievalStats(msg.retrievalStats)}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>

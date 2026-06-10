@@ -53,7 +53,7 @@ cat eval/golden_dataset.json | jq '.papers[0]'
 
 ```bash
 # 快速模式：仅评测前 3 篇论文（2-3 分钟）
-python eval/run_eval.py --mode quick
+python eval/run_eval.py --mode quick --report-dir eval/reports
 
 # 输出示例：
 # ====== 评测报告 ======
@@ -78,7 +78,14 @@ python eval/run_eval.py --mode quick
 python eval/run_eval.py --mode full --output json
 
 # 输出示例：
-# eval/report_20240322_143000.json
+# eval/reports/report_full_20240322_143000.json
+```
+
+### CI 质量门禁
+
+```bash
+# 总分低于 0.80 时退出码为 2，适合 CI 阻止回归合入
+python eval/run_eval.py --mode ci --fail-under 0.80 --report-dir eval/reports
 ```
 
 ### 4️⃣ 查看历史报告 & 对比
@@ -90,8 +97,22 @@ ls -lh eval/reports/
 # 对比最近两次报告的评分变化
 python eval/compare_reports.py \
   eval/reports/report_v1_84.5.json \
-  eval/reports/report_v2_87.2.json
+  eval/reports/report_v2_87.2.json \
+  --fail-on-regression 0.05
 # 输出: ✅ 提升 2.7% (从 84.5% → 87.2%)
+```
+
+### Pytest 分层命令
+
+```bash
+# 快速本地检查
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -m "(unit or api) and not slow and not network" -q
+
+# 集成测试
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -m "integration and not slow and not network" -q
+
+# 完整测试
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest tests -q
 ```
 
 ## 📊 评测指标详解

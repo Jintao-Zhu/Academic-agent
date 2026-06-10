@@ -1,6 +1,7 @@
 """Reference expansion import orchestration."""
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 import json
 import logging
@@ -30,6 +31,7 @@ logger = logging.getLogger("structura.reference_import")
 DEFAULT_MAX_REFERENCES = 50
 HARD_MAX_REFERENCES = 100
 TITLE_SEARCH_MAX_RESULTS = 5
+CITING_SEARCH_MAX_RESULTS = 50
 
 
 class ReferenceImportError(ValueError):
@@ -86,6 +88,7 @@ def _metadata_to_paper_json(
     candidate: models.ReferenceCandidate,
     source_paper_id: int,
 ) -> str:
+    direction = _candidate_direction_from_source(candidate.source)
     return _json_dumps(
         {
             "source": candidate.source or "arxiv",
@@ -98,7 +101,8 @@ def _metadata_to_paper_json(
             "categories": _json_loads(candidate.categories_json, []),
             "reference_candidate_id": candidate.id,
             "source_paper_id": source_paper_id,
-            "imported_via": "reference_expansion",
+            "imported_via": "backward_citation" if direction == "backward" else "reference_expansion",
+            "citation_direction": direction,
             "imported_at": datetime.utcnow().isoformat(),
         }
     )
@@ -110,6 +114,10 @@ def _paper_source_type_for_candidate(candidate: models.ReferenceCandidate) -> st
     if candidate.doi:
         return "doi"
     return "url"
+
+
+def _candidate_direction_from_source(source: str | None) -> str:
+    return "backward" if source in {"openalex_citing", "semantic_scholar_citing"} else "forward"
 
 
 def _keep_match(status: str, include_low_confidence: bool) -> bool:
@@ -239,6 +247,98 @@ class ReferenceImportService:
                 "ambiguous_count": sum(1 for c in candidates if c["match_status"] == "ambiguous"),
                 "existing_count": sum(1 for c in candidates if c["import_status"] == "existing"),
                 "candidates": candidates,
+            }
+        except Exception as exc:
+            job.status = "failed"
+            job.error_message = str(exc)[:2000]
+            job.updated_at = datetime.utcnow()
+            self.db.add(job)
+            self.db.commit()
+            raise
+
+    def discover_citing_papers_for_paper(
+        self,
+        project_id: int,
+        source_paper_id: int,
+        max_results: int = 20,
+        include_existing: bool = True,
+    ) -> dict:
+        """Discover papers that cite the current paper using OpenAlex."""
+        _, paper = self._get_project_and_source(project_id, source_paper_id)
+        max_refs = min(max(1, int(max_results or 20)), CITING_SEARCH_MAX_RESULTS)
+        options = {
+            "max_results": max_refs,
+            "include_existing": bool(include_existing),
+            "mode": "openalex_citing",
+        }
+
+        job = models.ReferenceImportJob(
+            project_id=project_id,
+            source_paper_id=source_paper_id,
+            status="running",
+            options_json=_json_dumps(options),
+        )
+        self.db.add(job)
+        self.db.commit()
+        self.db.refresh(job)
+
+        try:
+            meta = _json_loads(paper.metadata_json, {})
+            candidates = self.scholarly_client.search_openalex_citing(
+                doi=paper.doi or meta.get("doi"),
+                title=paper.title,
+                openalex_id=meta.get("openalex_id") or meta.get("openalex_work_id"),
+                max_results=max_refs,
+            )
+            matched = 0
+            for metadata in candidates:
+                if not metadata or not metadata.title:
+                    continue
+                metadata.source = "openalex_citing"
+                parsed = ParsedReferenceData(
+                    raw_text=f"Citing paper discovered by OpenAlex for paper:{source_paper_id}: {metadata.title}",
+                    title=metadata.title,
+                    authors=metadata.authors,
+                    year=metadata.year,
+                    doi=metadata.doi,
+                    arxiv_id=metadata.arxiv_id,
+                    parse_status="parsed",
+                )
+                parsed_ref = self._upsert_parsed_reference(project_id, source_paper_id, parsed)
+                row = self._upsert_candidate(
+                    project_id=project_id,
+                    source_paper_id=source_paper_id,
+                    parsed_reference_id=parsed_ref.id,
+                    metadata=metadata,
+                    confidence=0.90,
+                    status="high_confidence",
+                    is_selected_default=True,
+                )
+                if include_existing or row.import_status != "existing":
+                    matched += 1
+
+            job.status = "completed"
+            job.total_references = len(candidates)
+            job.matched_count = matched
+            job.updated_at = datetime.utcnow()
+            self.db.add(job)
+            self.db.commit()
+
+            all_candidates = self.list_reference_candidates(project_id, source_paper_id)
+            citing_candidates = [
+                c for c in all_candidates
+                if c.get("source") == "openalex_citing" and (include_existing or c.get("import_status") != "existing")
+            ]
+            return {
+                "job_id": job.id,
+                "status": job.status,
+                "total_references": job.total_references,
+                "matched_count": len(citing_candidates),
+                "high_confidence_count": sum(1 for c in citing_candidates if c["match_status"] == "high_confidence"),
+                "low_confidence_count": sum(1 for c in citing_candidates if c["match_status"] == "low_confidence"),
+                "ambiguous_count": sum(1 for c in citing_candidates if c["match_status"] == "ambiguous"),
+                "existing_count": sum(1 for c in citing_candidates if c["import_status"] == "existing"),
+                "candidates": citing_candidates,
             }
         except Exception as exc:
             job.status = "failed"
@@ -485,7 +585,19 @@ class ReferenceImportService:
                         logger.exception("Reference candidate KG build failed candidate=%s", candidate.id)
                         kg_failed.append({"candidate_id": candidate.id, "error": str(kg_exc)})
 
-                edge = self._ensure_edge(source_paper_id, paper.id, candidate)
+                if _candidate_direction_from_source(candidate.source) == "backward":
+                    edge = self._ensure_edge(
+                        source_paper_id=paper.id,
+                        target_paper_id=source_paper_id,
+                        candidate=candidate,
+                        source="backward_citation",
+                    )
+                else:
+                    edge = self._ensure_edge(
+                        source_paper_id=source_paper_id,
+                        target_paper_id=paper.id,
+                        candidate=candidate,
+                    )
                 edge_ids.append(edge.id)
                 candidate.import_status = "imported"
                 candidate.imported_at = datetime.utcnow()
@@ -616,6 +728,7 @@ class ReferenceImportService:
         source_paper_id: int,
         target_paper_id: int,
         candidate: models.ReferenceCandidate,
+        source: str = "reference_import",
     ) -> models.PaperReferenceEdge:
         edge = (
             self.db.query(models.PaperReferenceEdge)
@@ -636,7 +749,7 @@ class ReferenceImportService:
             parsed_reference_id=candidate.parsed_reference_id,
             reference_candidate_id=candidate.id,
             confidence=candidate.match_confidence,
-            source="reference_import",
+            source=source,
         )
         self.db.add(edge)
         self.db.commit()
@@ -678,6 +791,149 @@ class ReferenceImportService:
             if normalize_title(paper.title) == normalized:
                 return paper
         return None
+
+    def get_project_reference_graph(self, project_id: int) -> dict:
+        project = self.db.query(models.Project).filter(models.Project.id == project_id).first()
+        if not project:
+            raise ReferenceImportError("Project not found")
+
+        papers = (
+            self.db.query(models.Paper)
+            .filter(models.Paper.project_id == project_id)
+            .order_by(models.Paper.id)
+            .all()
+        )
+        edges = (
+            self.db.query(models.PaperReferenceEdge)
+            .filter(models.PaperReferenceEdge.project_id == project_id)
+            .order_by(models.PaperReferenceEdge.id)
+            .all()
+        )
+        candidates = (
+            self.db.query(models.ReferenceCandidate)
+            .filter(models.ReferenceCandidate.project_id == project_id)
+            .order_by(models.ReferenceCandidate.id)
+            .all()
+        )
+
+        incoming = Counter(edge.target_paper_id for edge in edges)
+        outgoing = Counter(edge.source_paper_id for edge in edges)
+        nodes: list[dict] = []
+        graph_edges: list[dict] = []
+
+        for paper in papers:
+            nodes.append(self._paper_graph_node(paper, incoming[paper.id], outgoing[paper.id]))
+
+        represented_candidates = {edge.reference_candidate_id for edge in edges if edge.reference_candidate_id}
+        for edge in edges:
+            graph_edges.append({
+                "id": f"edge:{edge.id}",
+                "edge_type": "paper_edge",
+                "source_id": f"paper:{edge.source_paper_id}",
+                "target_id": f"paper:{edge.target_paper_id}",
+                "relation_type": edge.relation_type,
+                "source_paper_id": edge.source_paper_id,
+                "target_paper_id": edge.target_paper_id,
+                "candidate_id": edge.reference_candidate_id,
+                "confidence": float(edge.confidence or 0),
+                "source": edge.source,
+                "import_status": "imported",
+            })
+
+        for candidate in candidates:
+            if candidate.id in represented_candidates and candidate.import_status == "imported":
+                continue
+            candidate_node_id = f"candidate:{candidate.id}"
+            direction = _candidate_direction_from_source(candidate.source)
+            nodes.append(self._candidate_graph_node(candidate, direction))
+            if direction == "backward":
+                source_id = candidate_node_id
+                target_id = f"paper:{candidate.source_paper_id}"
+            else:
+                source_id = f"paper:{candidate.source_paper_id}"
+                target_id = candidate_node_id
+            graph_edges.append({
+                "id": f"candidate-edge:{candidate.id}",
+                "edge_type": "candidate_edge",
+                "source_id": source_id,
+                "target_id": target_id,
+                "relation_type": "cites",
+                "source_paper_id": candidate.source_paper_id if direction == "forward" else None,
+                "target_paper_id": candidate.source_paper_id if direction == "backward" else None,
+                "candidate_id": candidate.id,
+                "confidence": float(candidate.match_confidence or 0),
+                "source": candidate.source or "reference_candidate",
+                "import_status": candidate.import_status,
+            })
+
+        layer_counts = Counter(node["pool_layer"] for node in nodes)
+        source_counts = Counter((node.get("source") or "unknown") for node in nodes)
+        import_counts = Counter((candidate.import_status or "pending") for candidate in candidates)
+        return {
+            "project_id": project_id,
+            "nodes": nodes,
+            "edges": graph_edges,
+            "stats": {
+                "papers": len(papers),
+                "paper_edges": len(edges),
+                "candidates": len(candidates),
+                "pending_candidates": sum(1 for c in candidates if c.import_status == "pending"),
+                "by_layer": dict(layer_counts),
+                "by_source": dict(source_counts),
+                "by_import_status": dict(import_counts),
+            },
+        }
+
+    def _paper_graph_node(self, paper: models.Paper, incoming_count: int, outgoing_count: int) -> dict:
+        meta = _json_loads(paper.metadata_json, {})
+        layer = "seed"
+        if meta.get("citation_direction") == "backward" or meta.get("imported_via") == "backward_citation":
+            layer = "citing"
+        elif meta.get("imported_via") == "reference_expansion":
+            layer = "cited"
+        elif incoming_count > 0 and outgoing_count == 0:
+            layer = "cited"
+        arxiv_id = normalize_arxiv_id(meta.get("arxiv_id"), strip_version=True)
+        return {
+            "id": f"paper:{paper.id}",
+            "node_type": "paper",
+            "paper_id": paper.id,
+            "candidate_id": None,
+            "title": paper.title,
+            "authors": paper.authors,
+            "year": paper.publish_year,
+            "doi": paper.doi or meta.get("doi"),
+            "arxiv_id": arxiv_id,
+            "source": paper.source_type or meta.get("source") or "paper",
+            "status": paper.status,
+            "pool_layer": layer,
+            "import_status": "imported",
+            "match_status": None,
+            "confidence": 1.0,
+            "abs_url": meta.get("abs_url"),
+            "pdf_url": meta.get("pdf_url"),
+        }
+
+    def _candidate_graph_node(self, candidate: models.ReferenceCandidate, direction: str) -> dict:
+        return {
+            "id": f"candidate:{candidate.id}",
+            "node_type": "candidate",
+            "paper_id": None,
+            "candidate_id": candidate.id,
+            "title": candidate.title or "Untitled candidate",
+            "authors": ", ".join(_json_loads(candidate.authors_json, [])) or None,
+            "year": candidate.published_at.year if candidate.published_at else None,
+            "doi": candidate.doi,
+            "arxiv_id": candidate.arxiv_id,
+            "source": candidate.source,
+            "status": candidate.match_status,
+            "pool_layer": "citing_candidate" if direction == "backward" else "cited_candidate",
+            "import_status": candidate.import_status,
+            "match_status": candidate.match_status,
+            "confidence": float(candidate.match_confidence or 0),
+            "abs_url": candidate.abs_url,
+            "pdf_url": candidate.pdf_url,
+        }
 
     def list_reference_edges(self, project_id: int, source_paper_id: int) -> list[dict]:
         self._get_project_and_source(project_id, source_paper_id)

@@ -95,8 +95,15 @@ def index_paper(db: Session, paper_id: int) -> int:
                 parts.append(asset.structured_content_json[:CHUNK_MAX_CHARS])
             elif asset.raw_text:
                 parts.append(asset.raw_text[:CHUNK_MAX_CHARS])
-        elif asset.raw_text:
-            parts.append(asset.raw_text[:CHUNK_MAX_CHARS])
+            if asset.ocr_text:
+                parts.append(f"OCR: {asset.ocr_text[:CHUNK_MAX_CHARS]}")
+        else:
+            if asset.visual_summary:
+                parts.append(f"Vision summary: {asset.visual_summary}")
+            if asset.ocr_text:
+                parts.append(f"OCR: {asset.ocr_text[:CHUNK_MAX_CHARS]}")
+            if asset.raw_text:
+                parts.append(asset.raw_text[:CHUNK_MAX_CHARS])
         if not parts:
             continue
         content = "\n".join(parts)
@@ -181,35 +188,83 @@ def _link_entities_from_question(db: Session, question: str) -> List[Dict]:
     return linked[:10]
 
 
-def _vector_retrieve(db: Session, paper_ids: List[int], question: str, top_k: int) -> List[Dict]:
-    vdocs = (
-        db.query(models.VectorDocument)
-        .filter(models.VectorDocument.paper_id.in_(paper_ids))
-        .all()
-    )
+def _query_terms(text: str) -> List[str]:
+    raw_terms = re.split(r"[^a-zA-Z0-9\-\u4e00-\u9fff]+", (text or "").lower())
+    terms = []
+    seen = set()
+    for term in raw_terms:
+        if len(term) < 2 or term in seen:
+            continue
+        terms.append(term)
+        seen.add(term)
+    return terms
+
+
+def _lexical_score(question_terms: List[str], content: str) -> float:
+    if not question_terms:
+        return 0.0
+    text = (content or "").lower()
+    hits = 0
+    weighted_hits = 0.0
+    for term in question_terms:
+        if term in text:
+            hits += 1
+            weighted_hits += 1.0
+            # Give repeated exact mentions a small boost without letting long chunks dominate.
+            weighted_hits += min(text.count(term) - 1, 3) * 0.08
+    coverage = hits / len(question_terms)
+    weighted = weighted_hits / len(question_terms)
+    return round(min((coverage * 0.75) + (weighted * 0.25), 1.0), 4)
+
+
+def _vector_retrieve(
+    db: Session,
+    paper_ids: List[int],
+    question: str,
+    top_k: int,
+    source_types: Optional[List[str]] = None,
+    min_score: Optional[float] = None,
+    retrieval_mode: str = "hybrid",
+) -> tuple[List[Dict], Dict]:
+    query = db.query(models.VectorDocument).filter(models.VectorDocument.paper_id.in_(paper_ids))
+    allowed_source_types = [s for s in (source_types or []) if s in {"text", "figure", "table"}]
+    if allowed_source_types:
+        query = query.filter(models.VectorDocument.source_type.in_(allowed_source_types))
+
+    vdocs = query.all()
     if not vdocs:
-        return []
+        return [], {
+            "candidate_chunks": 0,
+            "filtered_chunks": 0,
+            "retrieval_mode": retrieval_mode,
+            "source_types": allowed_source_types or ["text", "figure", "table"],
+        }
 
     q_vec = embed_single(question)
+    q_terms = _query_terms(question)
+    threshold = MIN_RETRIEVAL_SCORE if min_score is None else float(min_score)
+    use_hybrid = retrieval_mode != "vector"
     scored = []
     for vd in vdocs:
         if not vd.embedding_vector:
             continue
         doc_vec = deserialize_vector(vd.embedding_vector)
-        score = cosine_similarity(q_vec, doc_vec)
-        scored.append((vd, score))
+        vector_score = cosine_similarity(q_vec, doc_vec)
+        lexical = _lexical_score(q_terms, " ".join([vd.content or "", vd.caption or ""]))
+        score = (vector_score * 0.68 + lexical * 0.32) if use_hybrid else vector_score
+        scored.append((vd, score, vector_score, lexical))
     scored.sort(key=lambda x: x[1], reverse=True)
-    filtered = [(vd, score) for vd, score in scored if score >= MIN_RETRIEVAL_SCORE]
+    filtered = [(vd, score, vector_score, lexical) for vd, score, vector_score, lexical in scored if score >= threshold]
     top = filtered[:top_k]
 
     paper_map = {}
     if top:
-        pids = list({vd.paper_id for vd, _ in top})
+        pids = list({vd.paper_id for vd, _, _, _ in top})
         papers = db.query(models.Paper).filter(models.Paper.id.in_(pids)).all()
         paper_map = {p.id: p.title for p in papers}
 
     sources = []
-    for vd, score in top:
+    for vd, score, vector_score, lexical in top:
         sources.append({
             "paper_id": vd.paper_id,
             "paper_title": paper_map.get(vd.paper_id, ""),
@@ -217,11 +272,22 @@ def _vector_retrieve(db: Session, paper_ids: List[int], question: str, top_k: in
             "page": vd.page,
             "content": vd.content,
             "score": round(score, 4),
+            "vector_score": round(vector_score, 4),
+            "lexical_score": lexical,
             "source_type": getattr(vd, 'source_type', 'text') or 'text',
             "asset_id": getattr(vd, 'asset_id', None),
             "caption": getattr(vd, 'caption', None),
         })
-    return sources
+    stats = {
+        "candidate_chunks": len(vdocs),
+        "scored_chunks": len(scored),
+        "filtered_chunks": len(filtered),
+        "query_terms": q_terms,
+        "retrieval_mode": "hybrid" if use_hybrid else "vector",
+        "source_types": allowed_source_types or ["text", "figure", "table"],
+        "min_retrieval_score": threshold,
+    }
+    return sources, stats
 
 
 def _ensure_project_index(db: Session, paper_ids: List[int]) -> Dict[str, int]:
@@ -260,6 +326,10 @@ def query_project(
     project_id: int,
     question: str,
     top_k: int = TOP_K,
+    requested_paper_ids: Optional[List[int]] = None,
+    source_types: Optional[List[str]] = None,
+    min_score: Optional[float] = None,
+    retrieval_mode: str = "hybrid",
     session_id: Optional[str] = None,
     current_task_type: Optional[str] = None,
     output_mode: Optional[str] = None,
@@ -275,12 +345,47 @@ def query_project(
         }
     """
     # 获取项目下所有论文 ID
-    paper_ids = [
+    project_paper_ids = [
         pid for (pid,) in
         db.query(models.Paper.id).filter(models.Paper.project_id == project_id).all()
     ]
-    if not paper_ids:
-        return {"answer": "该项目下暂无论文。", "sources": []}
+    if not project_paper_ids:
+        return {
+            "answer": "该项目下暂无论文。",
+            "sources": [],
+            "evidence_pack": None,
+            "graph_statements": [],
+            "retrieval_stats": {
+                "auto_indexed_papers": 0,
+                "auto_indexed_chunks": 0,
+                "vector_sources": 0,
+                "graph_statements": 0,
+                "effective_papers": 0,
+                "candidate_chunks": 0,
+                "filtered_chunks": 0,
+                "retrieval_mode": retrieval_mode,
+            },
+        }
+
+    if requested_paper_ids:
+        allowed = set(project_paper_ids)
+        paper_ids = [pid for pid in requested_paper_ids if pid in allowed]
+        if not paper_ids:
+            return {
+                "answer": "当前筛选条件下没有可检索的项目论文。",
+                "sources": [],
+                "evidence_pack": None,
+                "graph_statements": [],
+                "retrieval_stats": {
+                    "requested_papers": len(requested_paper_ids),
+                    "effective_papers": 0,
+                    "vector_sources": 0,
+                    "graph_statements": 0,
+                    "retrieval_mode": retrieval_mode,
+                },
+            }
+    else:
+        paper_ids = project_paper_ids
 
     auto_index_stats = _ensure_project_index(db, paper_ids)
 
@@ -323,7 +428,15 @@ def query_project(
     kg = KGService(db)
     graph_statements = kg.query_trusted_statements(project_id=project_id, question=question, top_k=max(8, top_k * 2))
 
-    sources = _vector_retrieve(db, paper_ids, question, top_k)
+    sources, vector_stats = _vector_retrieve(
+        db,
+        paper_ids,
+        question,
+        top_k,
+        source_types=source_types,
+        min_score=min_score,
+        retrieval_mode=retrieval_mode,
+    )
 
     if not graph_statements and not sources:
         return {
@@ -336,7 +449,8 @@ def query_project(
                 "auto_indexed_chunks": auto_index_stats["indexed_chunks"],
                 "vector_sources": 0,
                 "graph_statements": 0,
-                "min_retrieval_score": MIN_RETRIEVAL_SCORE,
+                "effective_papers": len(paper_ids),
+                **vector_stats,
             },
         }
 
@@ -369,6 +483,7 @@ def query_project(
                     "qtype": qtype,
                     "graph_statements": len(graph_statements),
                     "vector_sources": len(sources),
+                    "retrieval_mode": vector_stats.get("retrieval_mode"),
                 },
                 importance_score=0.75,
                 confidence=0.65,
@@ -403,6 +518,9 @@ def query_project(
             "auto_indexed_chunks": auto_index_stats["indexed_chunks"],
             "vector_sources": len(sources),
             "graph_statements": len(graph_statements),
-            "min_retrieval_score": MIN_RETRIEVAL_SCORE,
+            "effective_papers": len(paper_ids),
+            "embedding_provider": EMBEDDING_PROVIDER,
+            "embedding_model": EMBEDDING_MODEL,
+            **vector_stats,
         },
     }

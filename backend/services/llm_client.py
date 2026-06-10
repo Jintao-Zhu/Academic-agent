@@ -27,6 +27,13 @@ _ENV_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "30"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))
 
 
+def _clip_local(value: str, limit: int = 180) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "..."
+
+
 def _effective_config() -> dict:
     """读取生效配置：持久化文件优先，其次环境变量。"""
     from backend.services.config_store import load_llm_settings
@@ -283,6 +290,53 @@ Evidence Pack:
             logger.error(f"answer_with_context_pack failed: {e}")
             return "当前证据不足，无法确定。"
 
+    def generate_report_sections(
+        self,
+        report_type: str,
+        language: str,
+        topic: str,
+        evidence_bundle: Dict,
+    ) -> Dict:
+        """基于证据包生成综述/报告章节。
+
+        返回格式:
+        {
+            "sections": [{"id": str, "title": str, "content": str}],
+            "model": str,
+            "mode": "llm" | "mock"
+        }
+        """
+        if self.provider == "mock":
+            return self._mock_generate_report_sections(report_type, language, topic, evidence_bundle)
+
+        prompt = self._build_report_prompt(report_type, language, topic, evidence_bundle)
+        try:
+            messages = [{"role": "user", "content": prompt}]
+            raw_output = self._call_llm(messages, response_format={"type": "json_object"})
+            result = self._load_json(raw_output)
+            sections = result.get("sections", [])
+            if not isinstance(sections, list) or not sections:
+                raise ValueError("LLM report response missing sections")
+            normalized = []
+            for item in sections[:8]:
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("title") or "").strip()
+                content = str(item.get("content") or "").strip()
+                if not title or not content:
+                    continue
+                normalized.append({
+                    "id": str(item.get("id") or f"section-{len(normalized) + 1}").strip(),
+                    "title": title,
+                    "content": content,
+                })
+            if not normalized:
+                raise ValueError("LLM report response sections are empty")
+            return {"sections": normalized, "model": self.model, "mode": "llm", "raw_output": raw_output[:2000]}
+        except Exception as e:
+            logger.error(f"generate_report_sections failed: {e}")
+            return self._mock_generate_report_sections(report_type, language, topic, evidence_bundle, error=str(e))
+
     def _mock_extract_4d(
         self,
         text: str,
@@ -345,6 +399,160 @@ Evidence Pack:
             'confidence': '0.0',
             'version': 'v4-mock',
         }
+
+    def _mock_generate_report_sections(
+        self,
+        report_type: str,
+        language: str,
+        topic: str,
+        evidence_bundle: Dict,
+        error: Optional[str] = None,
+    ) -> Dict:
+        papers = evidence_bundle.get("papers", [])
+        citations = [p.get("citation", "") for p in papers if p.get("citation")]
+        cite_head = "、".join(citations[:4]) if language == "zh" else ", ".join(citations[:4])
+        cite_tail = f"（主要证据：{cite_head}）" if language == "zh" and cite_head else f" (key evidence: {cite_head})." if cite_head else ""
+        topic_text = topic or evidence_bundle.get("project_name") or "this project"
+
+        if language == "en":
+            sections = [
+                {
+                    "id": "overview",
+                    "title": "Synthesis Overview",
+                    "content": (
+                        f"This {report_type.replace('_', ' ')} synthesizes {len(papers)} papers around {topic_text}."
+                        f"{cite_tail} The current evidence pack highlights each paper's research problem, method, datasets, "
+                        "and reported metrics, so the draft should be read as an evidence-grounded starting point."
+                    ),
+                },
+                {
+                    "id": "themes",
+                    "title": "Research Themes and Method Families",
+                    "content": self._mock_theme_paragraph(papers, language),
+                },
+                {
+                    "id": "evidence-synthesis",
+                    "title": "Evidence-Backed Findings",
+                    "content": self._mock_evidence_paragraph(papers, language),
+                },
+            ]
+            if report_type == "gap_report" or evidence_bundle.get("include_gap"):
+                sections.append({
+                    "id": "gaps",
+                    "title": "Gaps and Future Directions",
+                    "content": self._mock_gap_paragraph(papers, language),
+                })
+        else:
+            sections = [
+                {
+                    "id": "overview",
+                    "title": "综合概述",
+                    "content": (
+                        f"本节围绕“{topic_text}”综合 {len(papers)} 篇文献。{cite_tail}"
+                        "证据包主要来自每篇论文的研究问题、方法、数据集和指标抽取结果，因此生成内容会优先保留可追溯引用。"
+                    ),
+                },
+                {
+                    "id": "themes",
+                    "title": "研究主题与方法脉络",
+                    "content": self._mock_theme_paragraph(papers, language),
+                },
+                {
+                    "id": "evidence-synthesis",
+                    "title": "证据支撑的主要发现",
+                    "content": self._mock_evidence_paragraph(papers, language),
+                },
+            ]
+            if report_type == "gap_report" or evidence_bundle.get("include_gap"):
+                sections.append({
+                    "id": "gaps",
+                    "title": "研究空白与后续方向",
+                    "content": self._mock_gap_paragraph(papers, language),
+                })
+
+        if error:
+            sections.append({
+                "id": "generation-note",
+                "title": "生成说明" if language == "zh" else "Generation Note",
+                "content": (
+                    f"LLM 章节生成失败，已使用证据模板兜底。错误摘要：{error[:160]}"
+                    if language == "zh"
+                    else f"LLM section generation failed; evidence-template fallback was used. Error: {error[:160]}"
+                ),
+            })
+        return {"sections": sections, "model": self.model, "mode": "mock" if not error else "fallback"}
+
+    @staticmethod
+    def _mock_theme_paragraph(papers: List[Dict], language: str) -> str:
+        cited = [p for p in papers if p.get("method") or p.get("problem")]
+        snippets = []
+        for paper in cited[:4]:
+            method = paper.get("method") or paper.get("problem") or "未提取"
+            snippets.append(f"{paper.get('citation')} {_clip_local(method, 150)}")
+        if language == "en":
+            if not snippets:
+                return "The available evidence is not yet sufficient to derive a stable method taxonomy."
+            return "Across the selected papers, the main methodological pattern is visible in " + "; ".join(snippets) + "."
+        if not snippets:
+            return "当前证据尚不足以形成稳定的方法分类，需要先补充结构化抽取结果。"
+        return "从已抽取证据看，当前文献的方法脉络主要体现在：" + "；".join(snippets) + "。"
+
+    @staticmethod
+    def _mock_evidence_paragraph(papers: List[Dict], language: str) -> str:
+        snippets = []
+        for paper in papers[:5]:
+            metrics = paper.get("metrics") or ""
+            datasets = paper.get("datasets") or ""
+            if metrics or datasets:
+                snippets.append(f"{paper.get('citation')} 数据/指标={_clip_local('；'.join([datasets, metrics]), 160)}")
+        if language == "en":
+            if not snippets:
+                return "The current evidence pack contains limited dataset and metric information, so quantitative synthesis remains provisional."
+            return "Dataset and metric evidence suggests that evaluation settings are heterogeneous: " + "; ".join(snippets) + "."
+        if not snippets:
+            return "当前证据包中的数据集和指标信息仍然有限，因此定量对比部分应视为初稿。"
+        return "在数据集与指标层面，现有证据显示评估设置并不完全一致：" + "；".join(snippets) + "。"
+
+    @staticmethod
+    def _mock_gap_paragraph(papers: List[Dict], language: str) -> str:
+        missing = [p.get("citation") for p in papers if not (p.get("datasets") and p.get("metrics"))]
+        if language == "en":
+            if missing:
+                return f"Some papers lack complete dataset or metric evidence ({', '.join(missing[:5])}), which limits cross-paper comparison."
+            return "The evidence pack is comparatively complete, but deeper gap analysis still requires manual validation of assumptions and task settings."
+        if missing:
+            return f"部分论文缺少完整的数据集或指标证据（{'、'.join(missing[:5])}），这会限制跨论文可比性。"
+        return "当前证据包较完整，但更深入的 Gap 判断仍需要人工核验任务设定、实验假设和适用边界。"
+
+    def _build_report_prompt(self, report_type: str, language: str, topic: str, evidence_bundle: Dict) -> str:
+        lang_name = "中文" if language == "zh" else "English"
+        section_hint = (
+            "综合概述、研究主题与方法脉络、证据支撑的主要发现、研究空白与后续方向"
+            if language == "zh"
+            else "Synthesis Overview, Research Themes and Method Families, Evidence-Backed Findings, Gaps and Future Directions"
+        )
+        return f"""你是严谨的学术综述写作助手。请基于 Evidence Bundle 生成真正的综述/报告章节，而不是复述表格。
+
+输出语言：{lang_name}
+报告类型：{report_type}
+聚焦主题：{topic or evidence_bundle.get('project_name', '')}
+建议章节：{section_hint}
+
+硬性要求：
+1. 只能使用 Evidence Bundle 中出现的信息，不要编造论文结论、数值或数据集。
+2. 每个关键判断必须保留引用来源，使用 Evidence Bundle 中的 citation 字段，例如 [P1] 或 (Author 2024)。
+3. 内容应是连贯段落，可少量使用列表；不要输出原始证据表。
+4. 如果证据不足，要明确写出不足，而不是补全想象内容。
+5. 返回 JSON object，格式严格为：
+{{
+  "sections": [
+    {{"id": "overview", "title": "...", "content": "..."}}
+  ]
+}}
+
+Evidence Bundle:
+{json.dumps(evidence_bundle, ensure_ascii=False)[:24000]}
+"""
 
     def _build_extract_payload(
         self,

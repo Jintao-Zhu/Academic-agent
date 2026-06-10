@@ -3,6 +3,22 @@ import pytest
 from backend.services.llm_client import LLMClient
 
 
+@pytest.fixture(autouse=True)
+def force_mock_llm(monkeypatch):
+    """隔离本机 llm_settings.json，保证单元测试不受用户配置影响。"""
+    from backend.services import config_store
+
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setattr(config_store, "load_llm_settings", lambda: {
+        "provider": "",
+        "api_key": "",
+        "base_url": "",
+        "model": "qwen-plus",
+        "vision_model": "",
+        "timeout": 30,
+    })
+
+
 def test_extract_4d_mock():
     """测试 Mock 模式的 4D 抽取"""
     llm = LLMClient()
@@ -14,7 +30,7 @@ def test_extract_4d_mock():
     assert "method" in result
     assert "datasets" in result
     assert "metrics" in result
-    assert result["version"] == "v1-mock"
+    assert result["version"] == "v4-mock"
     assert result["confidence"] == "0.0"
 
 

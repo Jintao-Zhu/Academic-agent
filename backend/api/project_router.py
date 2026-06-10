@@ -420,3 +420,37 @@ def gap_analysis(project_id: int, payload: schemas.GapAnalysisRequest, db: Sessi
         evidence=evidence,
         llm_summary=llm_result.get("summary", "") if isinstance(llm_result, dict) else ""
     )
+
+
+@router.post(
+    "/{project_id}/report/generate",
+    response_model=schemas.ReportGenerateResponse,
+    summary="生成项目综述/报告",
+    description="基于对比矩阵、Gap 观察、KG 事实和参考文献生成可编辑 Markdown 报告。",
+)
+def generate_report(project_id: int, payload: schemas.ReportGenerateRequest, db: Session = Depends(get_db)):
+    from backend.services.report_service import ReportService
+
+    try:
+        return ReportService(db).generate_project_report(project_id, payload)
+    except ValueError as exc:
+        detail = str(exc)
+        status = 404 if "not found" in detail.lower() else 400
+        raise HTTPException(status_code=status, detail=detail)
+
+
+@router.get(
+    "/{project_id}/references/graph",
+    response_model=schemas.ReferenceGraphResponse,
+    summary="项目级引用网络图",
+    description="汇总项目内论文、引用边和未导入候选，展示 seed/cited/citing 文献池分层。",
+)
+def get_project_reference_graph(project_id: int, db: Session = Depends(get_db)):
+    from backend.services.reference_import_service import ReferenceImportError, ReferenceImportService
+
+    try:
+        return ReferenceImportService(db).get_project_reference_graph(project_id)
+    except ReferenceImportError as exc:
+        detail = str(exc)
+        status = 404 if "not found" in detail.lower() else 400
+        raise HTTPException(status_code=status, detail=detail)

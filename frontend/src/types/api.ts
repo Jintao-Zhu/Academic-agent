@@ -177,6 +177,46 @@ export interface GapAnalysisResponse {
   llm_summary: string | null;
 }
 
+export interface ReportGenerateRequest {
+  report_type?: 'literature_review' | 'technical_report' | 'gap_report';
+  language?: 'zh' | 'en';
+  topic?: string | null;
+  paper_ids?: number[];
+  include_gap?: boolean;
+  include_kg?: boolean;
+  include_references?: boolean;
+  citation_style?: 'numeric' | 'author_year';
+}
+
+export interface ReportSection {
+  id: string;
+  title: string;
+  content: string;
+}
+
+export interface ReportSourceRef {
+  paper_id: number;
+  citation_key: string;
+  title: string;
+  authors?: string | null;
+  year?: number | null;
+  doi?: string | null;
+  source_type?: string | null;
+}
+
+export interface ReportGenerateResponse {
+  project_id: number;
+  title: string;
+  report_type: string;
+  language: string;
+  format: 'markdown';
+  markdown: string;
+  outline: ReportSection[];
+  sources: ReportSourceRef[];
+  stats: Record<string, unknown>;
+  generated_at: string;
+}
+
 export interface RAGSource {
   paper_id: number;
   paper_title: string;
@@ -184,6 +224,8 @@ export interface RAGSource {
   page: number | null;
   content: string;
   score: number;
+  vector_score?: number | null;
+  lexical_score?: number | null;
   source_type: 'text' | 'figure' | 'table';
   asset_id: number | null;
   caption: string | null;
@@ -194,6 +236,8 @@ export interface RAGQueryResponse {
   sources: RAGSource[];
   evidence_pack?: Record<string, unknown> | null;
   graph_statements?: Record<string, unknown>[] | null;
+  retrieval_stats?: Record<string, unknown> | null;
+  context_pack?: Record<string, unknown> | null;
 }
 
 export interface KGEntityResponse {
@@ -245,6 +289,51 @@ export interface KGPaperFactsResponse {
   evidences: KGEvidenceLinkResponse[];
 }
 
+export interface KGProjectGraphNode {
+  id: number;
+  entity_type: string;
+  label: string;
+  canonical_name: string;
+  paper_count: number;
+  statement_count: number;
+}
+
+export interface KGProjectGraphEdge {
+  id: number;
+  source_id: number;
+  target_id: number;
+  predicate: string;
+  statement_type: string;
+  status: string;
+  paper_id: number;
+  value_text: string | null;
+  value_num: string | null;
+  confidence: string | null;
+  evidence_count: number;
+}
+
+export interface KGProjectResultItem {
+  statement_id: number;
+  paper_id: number;
+  paper_title: string;
+  method: string;
+  dataset: string;
+  metric: string;
+  value_num: string | null;
+  value_text: string | null;
+  unit: string | null;
+  confidence: string | null;
+  status: string;
+}
+
+export interface KGProjectGraphResponse {
+  project_id: number;
+  nodes: KGProjectGraphNode[];
+  edges: KGProjectGraphEdge[];
+  results: KGProjectResultItem[];
+  stats: Record<string, unknown>;
+}
+
 export interface KGConflictItem {
   statement_id: number;
   paper_id: number;
@@ -273,6 +362,15 @@ export interface KGBuildResponse {
   trusted: number;
   rejected: number;
   conflicts: number;
+}
+
+export interface KGRebuildProjectResponse {
+  project_id: number;
+  papers_processed: number;
+  total_candidates: number;
+  total_trusted: number;
+  total_rejected: number;
+  total_conflicts: number;
 }
 
 export interface DomainKBCategoryResponse {
@@ -334,6 +432,41 @@ export interface DomainKBSearchResponse {
   stats: Record<string, number>;
 }
 
+export interface DomainKBConceptUpsertRequest {
+  id?: string | null;
+  name: string;
+  category?: string;
+  summary?: string;
+  aliases?: string[];
+  prerequisites?: string[];
+  related?: string[];
+  source_ids?: string[];
+  key_questions?: string[];
+}
+
+export interface DomainKBMutationResponse {
+  success: boolean;
+  message: string;
+  overview: DomainKBOverviewResponse;
+}
+
+export interface DomainKBSuggestionResponse {
+  entity_id: number;
+  entity_type: string;
+  name: string;
+  canonical_name: string;
+  suggested_category: string;
+  aliases: string[];
+  summary: string;
+  evidence_count: number;
+  already_in_kb: boolean;
+}
+
+export interface DomainKBSuggestionListResponse {
+  items: DomainKBSuggestionResponse[];
+  total: number;
+}
+
 // ============================================================================
 // 列表响应类型
 // ============================================================================
@@ -390,6 +523,87 @@ export interface GapAnalysisRequest {
 export interface RAGQueryRequest {
   question: string;
   top_k?: number;
+  paper_ids?: number[];
+  source_types?: Array<'text' | 'figure' | 'table'>;
+  min_score?: number;
+  retrieval_mode?: 'hybrid' | 'vector';
+  session_id?: string;
+  current_task_type?: 'summary' | 'compare' | 'gap_analysis' | 'qa' | 'graph_build' | 'report';
+  output_mode?: 'table' | 'paragraph' | 'report' | 'graph';
+  language?: string;
+  constraints?: Record<string, unknown>;
+}
+
+export interface SessionStateResponse {
+  id: number;
+  session_id: string;
+  project_id: number;
+  current_task_type: string;
+  active_paper_ids: number[];
+  active_entities: Record<string, unknown>;
+  output_mode: string | null;
+  language: string | null;
+  constraints: Record<string, unknown>;
+  latest_user_goal: string | null;
+  updated_at: string | null;
+}
+
+export interface ConversationTurnResponse {
+  id: number;
+  session_id: string;
+  role: string;
+  content: string;
+  turn_index: number;
+  importance_score: string | null;
+  is_archived: number;
+  created_at: string;
+}
+
+export interface ConversationSummaryResponse {
+  id: number;
+  session_id: string;
+  project_id: number;
+  summary_type: string;
+  source_turn_start: number | null;
+  source_turn_end: number | null;
+  summary_text: string;
+  structured_delta_json: string | null;
+  importance_score: string | null;
+  is_archived: number;
+  created_at: string;
+}
+
+export interface MemoryItemResponse {
+  id: number;
+  project_id: number;
+  session_id: string | null;
+  memory_type: string;
+  title: string;
+  summary_text: string;
+  structured_data_json: string | null;
+  source_summary_id: number | null;
+  source_turn_ids: string | null;
+  importance_score: string | null;
+  confidence: string | null;
+  is_pinned: number;
+  is_deleted: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContextBuildRequest {
+  session_id: string;
+  project_id: number;
+  query: string;
+  top_k_memories?: number;
+  top_k_evidence?: number;
+}
+
+export interface CompactSessionResponse {
+  summary_created: number | null;
+  checkpoint_created: number | null;
+  memory_checkpoint_created: number | null;
+  pruned_count: number;
 }
 
 // ============================================================================
@@ -430,6 +644,49 @@ export interface AssetResponse {
   created_at: string | null;
 }
 
+export interface AssetResultFact {
+  method: string;
+  dataset: string | null;
+  metric: string;
+  value: string;
+  row_index: number;
+  column_index: number | null;
+  confidence: number;
+  evidence: string;
+  asset_id: number;
+  page: number | null;
+}
+
+export interface AssetQualityFlag {
+  code: string;
+  severity: 'low' | 'medium' | 'high' | string;
+  message: string;
+}
+
+export interface AssetDeepDiveResponse {
+  asset_id: number;
+  paper_id: number | null;
+  asset_type: string;
+  table: {
+    headers?: string[];
+    rows?: string[][];
+    markdown?: string;
+    source?: string;
+    row_count?: number;
+    column_count?: number;
+  };
+  result_facts: AssetResultFact[];
+  figure_profile: Record<string, unknown>;
+  quality_flags: AssetQualityFlag[];
+}
+
+export interface AssetKGFactBuildResponse {
+  asset_id: number;
+  created_statements: number;
+  statement_ids: number[];
+  result_facts: AssetResultFact[];
+}
+
 export interface ExtractionEvidenceResponse {
   id: number;
   paper_extraction_id: number;
@@ -461,6 +718,11 @@ export interface ReferenceDiscoverRequest {
   max_references?: number;
   match_by_title?: boolean;
   include_low_confidence?: boolean;
+}
+
+export interface ReferenceCitingDiscoverRequest {
+  max_results?: number;
+  include_existing?: boolean;
 }
 
 export interface ReferenceCandidateResponse {
@@ -548,6 +810,47 @@ export interface PaperReferenceEdgeResponse {
 export interface PaperReferenceEdgeListResponse {
   items: PaperReferenceEdgeResponse[];
   total: number;
+}
+
+export interface ReferenceGraphNode {
+  id: string;
+  node_type: 'paper' | 'candidate';
+  paper_id: number | null;
+  candidate_id: number | null;
+  title: string;
+  authors: string | null;
+  year: number | null;
+  doi: string | null;
+  arxiv_id: string | null;
+  source: string | null;
+  status: string | null;
+  pool_layer: 'seed' | 'cited' | 'citing' | 'cited_candidate' | 'citing_candidate';
+  import_status: string | null;
+  match_status: string | null;
+  confidence: number;
+  abs_url: string | null;
+  pdf_url: string | null;
+}
+
+export interface ReferenceGraphEdge {
+  id: string;
+  edge_type: 'paper_edge' | 'candidate_edge';
+  source_id: string;
+  target_id: string;
+  relation_type: string;
+  source_paper_id: number | null;
+  target_paper_id: number | null;
+  candidate_id: number | null;
+  confidence: number;
+  source: string;
+  import_status: string | null;
+}
+
+export interface ReferenceGraphResponse {
+  project_id: number;
+  nodes: ReferenceGraphNode[];
+  edges: ReferenceGraphEdge[];
+  stats: Record<string, unknown>;
 }
 
 // ============================================================================

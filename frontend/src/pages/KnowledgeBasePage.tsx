@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
@@ -9,10 +9,13 @@ import {
   Layers3,
   Loader2,
   Network,
+  Pencil,
+  Plus,
   Search,
   Sparkles,
   ShieldCheck,
   Target,
+  Trash2,
 } from 'lucide-react'
 import { apiClient } from '@/api/client'
 import { Button } from '@/components/ui/Button'
@@ -23,9 +26,16 @@ const defaultQuestion = '机械臂方向的核心概念有哪些？'
 export default function KnowledgeBasePage() {
   const { projectId } = useParams<{ projectId?: string }>()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const pid = Number(projectId)
   const hasProject = Number.isInteger(pid) && pid > 0
   const [query, setQuery] = useState(defaultQuestion)
+  const [isEditing, setIsEditing] = useState(false)
+  const [conceptName, setConceptName] = useState('')
+  const [conceptSummary, setConceptSummary] = useState('')
+  const [conceptCategory, setConceptCategory] = useState('custom')
+  const [conceptAliases, setConceptAliases] = useState('')
+  const [editingConceptId, setEditingConceptId] = useState<string | null>(null)
 
   const { data: projects } = useQuery({
     queryKey: ['projects', 'for-domain-kb'],
@@ -41,6 +51,38 @@ export default function KnowledgeBasePage() {
 
   const searchMutation = useMutation({
     mutationFn: (value: string) => apiClient.searchDomainKB(pid, value),
+  })
+
+  const suggestionsQuery = useQuery({
+    queryKey: ['domain-kb', 'suggestions', pid],
+    queryFn: () => apiClient.getDomainKBSuggestions(pid, 12),
+    enabled: hasProject && isEditing,
+  })
+
+  const saveConceptMutation = useMutation({
+    mutationFn: () => apiClient.saveDomainKBConcept(pid, {
+      id: editingConceptId,
+      name: conceptName.trim(),
+      summary: conceptSummary.trim(),
+      category: conceptCategory.trim() || 'custom',
+      aliases: conceptAliases.split(',').map((item) => item.trim()).filter(Boolean),
+    }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(['domain-kb', 'overview', pid], result.overview)
+      setConceptName('')
+      setConceptSummary('')
+      setConceptAliases('')
+      setConceptCategory('custom')
+      setEditingConceptId(null)
+    },
+  })
+
+  const deleteConceptMutation = useMutation({
+    mutationFn: (conceptId: string) => apiClient.deleteDomainKBConcept(pid, conceptId),
+    onSuccess: (result) => {
+      queryClient.setQueryData(['domain-kb', 'overview', pid], result.overview)
+      if (editingConceptId) setEditingConceptId(null)
+    },
   })
 
   useEffect(() => {
@@ -62,6 +104,28 @@ export default function KnowledgeBasePage() {
   const handleSearch = () => {
     if (!query.trim()) return
     searchMutation.mutate(query.trim())
+  }
+
+  const beginEditConcept = (conceptId: string) => {
+    const concept = overview?.concepts.find((item) => item.id === conceptId)
+    if (!concept) return
+    setEditingConceptId(concept.id)
+    setConceptName(concept.name)
+    setConceptSummary(concept.summary)
+    setConceptCategory(concept.category)
+    setConceptAliases(concept.aliases.join(', '))
+    setIsEditing(true)
+  }
+
+  const acceptSuggestion = (suggestionName: string) => {
+    const suggestion = suggestionsQuery.data?.items.find((item) => item.name === suggestionName)
+    if (!suggestion) return
+    setEditingConceptId(null)
+    setConceptName(suggestion.name)
+    setConceptSummary(suggestion.summary)
+    setConceptCategory(suggestion.suggested_category)
+    setConceptAliases(suggestion.aliases.join(', '))
+    setIsEditing(true)
   }
 
   const searchResult = searchMutation.data
@@ -102,15 +166,15 @@ export default function KnowledgeBasePage() {
           <div className="max-w-3xl space-y-4">
             <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-1.5 text-xs font-medium tracking-wide text-cyan-100 backdrop-blur">
               <Sparkles className="h-3.5 w-3.5" />
-              方向级知识库 · 具身智能机械臂
+              项目级知识库 · 可编辑领域底座
             </div>
             <div className="space-y-3">
               <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
-                不是论文列表，而是机械臂方向的概念底座。
+                不是固定模板，而是随项目生长的概念底座。
               </h1>
               <p className="max-w-3xl text-sm leading-7 text-slate-200 sm:text-base">
-                这里把具身智能机械臂方向拆成基础概念、任务、方法、平台、数据集、评测与代表系统七层，
-                让模型回答问题时先命中概念，再回到资料和证据。
+                这里把项目方向拆成概念、资料与关系三层；你可以维护术语、补充别名，
+                也可以从项目知识图谱中吸收新概念。
               </p>
             </div>
           </div>
@@ -151,6 +215,121 @@ export default function KnowledgeBasePage() {
                 </div>
               </GlassCard>
             ))}
+          </section>
+
+          <section className="grid grid-cols-1 gap-5 xl:grid-cols-[0.9fr_1.1fr]">
+            <GlassCard className="border-slate-200/80 bg-white/90">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">编辑项目概念</h2>
+                  <p className="mt-1 text-sm text-slate-500">新增术语、别名和定义，会保存到项目级覆盖层。</p>
+                </div>
+                <Button variant="outline" size="sm" className="gap-2" onClick={() => setIsEditing((value) => !value)}>
+                  <Pencil className="h-4 w-4" />
+                  {isEditing ? '收起' : '编辑'}
+                </Button>
+              </div>
+
+              {isEditing && (
+                <div className="mt-5 space-y-3">
+                  <input
+                    value={conceptName}
+                    onChange={(event) => setConceptName(event.target.value)}
+                    placeholder="概念名称"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-cyan-100"
+                  />
+                  <input
+                    value={conceptCategory}
+                    onChange={(event) => setConceptCategory(event.target.value)}
+                    placeholder="分类 ID，例如 methods / datasets / custom"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-cyan-100"
+                  />
+                  <input
+                    value={conceptAliases}
+                    onChange={(event) => setConceptAliases(event.target.value)}
+                    placeholder="别名，用英文逗号分隔"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-cyan-100"
+                  />
+                  <textarea
+                    value={conceptSummary}
+                    onChange={(event) => setConceptSummary(event.target.value)}
+                    placeholder="概念定义 / 常见混淆 / 使用场景"
+                    className="h-28 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-cyan-100"
+                  />
+                  <div className="flex justify-end gap-2">
+                    {editingConceptId && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setEditingConceptId(null)
+                          setConceptName('')
+                          setConceptSummary('')
+                          setConceptAliases('')
+                        }}
+                      >
+                        取消编辑
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      className="gap-2"
+                      disabled={!conceptName.trim() || saveConceptMutation.isPending}
+                      onClick={() => saveConceptMutation.mutate()}
+                    >
+                      {saveConceptMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                      保存概念
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </GlassCard>
+
+            <GlassCard className="border-slate-200/80 bg-white/90">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">KG 推荐概念</h2>
+                <p className="mt-1 text-sm text-slate-500">从项目知识图谱实体中发现可沉淀到知识库的术语。</p>
+              </div>
+              <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {isEditing && suggestionsQuery.isLoading && (
+                  <div className="col-span-full flex items-center gap-2 text-sm text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    正在读取 KG 实体...
+                  </div>
+                )}
+                {isEditing && (suggestionsQuery.data?.items ?? []).map((item) => (
+                  <button
+                    key={item.entity_id}
+                    type="button"
+                    onClick={() => acceptSuggestion(item.name)}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      item.already_in_kb
+                        ? 'border-slate-200 bg-slate-50 text-slate-400'
+                        : 'border-cyan-100 bg-cyan-50/60 hover:border-cyan-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-sm font-semibold text-slate-900">{item.name}</p>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] text-slate-500">
+                        {item.entity_type}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">{item.summary}</p>
+                    <p className="mt-2 text-[11px] text-slate-400">证据 {item.evidence_count} · {item.suggested_category}</p>
+                  </button>
+                ))}
+                {isEditing && !suggestionsQuery.isLoading && (suggestionsQuery.data?.items ?? []).length === 0 && (
+                  <p className="col-span-full rounded-xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-400">
+                    暂无 KG 推荐。构建项目知识图谱后会出现候选概念。
+                  </p>
+                )}
+                {!isEditing && (
+                  <p className="rounded-xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-400 lg:col-span-2">
+                    打开编辑模式后查看推荐概念。
+                  </p>
+                )}
+              </div>
+            </GlassCard>
           </section>
 
           <section className="grid grid-cols-1 gap-5 xl:grid-cols-[1.2fr_0.8fr]">
@@ -389,9 +568,31 @@ export default function KnowledgeBasePage() {
                           <h3 className="text-sm font-semibold text-slate-900">{concept.name}</h3>
                           <p className="mt-2 text-sm leading-6 text-slate-500">{concept.summary}</p>
                         </div>
-                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-500 shadow-sm">
-                          {concept.category}
-                        </span>
+                        <div className="flex shrink-0 flex-col items-end gap-2">
+                          <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-500 shadow-sm">
+                            {concept.category}
+                          </span>
+                          {isEditing && (
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() => beginEditConcept(concept.id)}
+                                className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-cyan-700"
+                                title="编辑概念"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteConceptMutation.mutate(concept.id)}
+                                className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-red-600"
+                                title="删除概念"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2">
                         {concept.related.slice(0, 3).map((item) => (

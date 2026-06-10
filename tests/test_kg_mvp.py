@@ -181,6 +181,26 @@ def test_hybrid_retrieval_graph_first(client, project_id, dummy_pdf):
     assert body.get("evidence_pack") is not None
 
 
+def test_project_graph_aggregates_entities_edges_and_results(client, project_id, dummy_pdf):
+    paper_id = _seed_paper_with_extraction(client, project_id, dummy_pdf)
+
+    rb = client.post(f"/api/kg/papers/{paper_id}/build")
+    assert rb.status_code == 200
+
+    graph = client.get(f"/api/kg/projects/{project_id}/graph?status=trusted")
+    assert graph.status_code == 200
+    data = graph.json()
+
+    assert data["project_id"] == project_id
+    assert "nodes" in data
+    assert "edges" in data
+    assert "results" in data
+    assert data["stats"]["papers"] >= 1
+    assert data["stats"]["edges"] == len(data["edges"])
+    assert any(node["entity_type"] in {"Method", "Dataset", "Metric", "Evaluation"} for node in data["nodes"])
+    assert len(data["results"]) >= 1
+
+
 def test_rag_fallback_when_evidence_insufficient(client, project_id, dummy_pdf):
     # 有论文但无图谱/索引证据
     with open(dummy_pdf, "rb") as f:

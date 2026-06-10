@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
 import re
+import unicodedata
 from typing import Dict, List
 
 from backend import models
@@ -838,6 +841,111 @@ GENERIC_DOMAIN_KB_TEMPLATE = {
 class DomainKnowledgeBaseService:
     """面向机械臂方向的轻量领域知识库。"""
 
+    storage_dir = "workspace/domain_kb"
+
+    def _project_path(self, project_id: int) -> str:
+        os.makedirs(self.storage_dir, exist_ok=True)
+        return os.path.join(self.storage_dir, f"project_{project_id}.json")
+
+    def _load_project_overlay(self, project_id: int) -> Dict:
+        path = self._project_path(project_id)
+        if not os.path.exists(path):
+            return {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def _save_project_overlay(self, project_id: int, overlay: Dict) -> None:
+        path = self._project_path(project_id)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(overlay, f, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def _slug(value: str) -> str:
+        text = unicodedata.normalize("NFKD", value or "").encode("ascii", "ignore").decode("ascii")
+        text = re.sub(r"[^a-zA-Z0-9]+", "-", text.lower()).strip("-")
+        return text or "custom-concept"
+
+    def _base_for_project(self, project: models.Project) -> Dict:
+        if self._is_robotics_project(project):
+            data = copy.deepcopy(DOMAIN_KB)
+        else:
+            data = copy.deepcopy(GENERIC_DOMAIN_KB_TEMPLATE)
+
+        data["title"] = f"{project.name} · 领域知识库"
+        data["subtitle"] = self._scenario_subtitle(project.scenario)
+        data["description"] = (
+            f"该知识库与项目“{project.name}”绑定，用于在项目范围内组织概念、资料与知识关系，"
+            "避免系统级单一方向知识对所有项目造成耦合。"
+        )
+        return data
+
+    def _merge_overlay(self, data: Dict, overlay: Dict) -> Dict:
+        custom_categories = overlay.get("categories", [])
+        custom_concepts = overlay.get("concepts", [])
+        custom_sources = overlay.get("sources", [])
+        custom_relations = overlay.get("relations", [])
+        deleted_concepts = set(overlay.get("deleted_concept_ids", []))
+
+        if custom_concepts and not any(category["id"] == "custom" for category in data["categories"] + custom_categories):
+            custom_categories.insert(0, {
+                "id": "custom",
+                "title": "项目自定义概念",
+                "description": "由用户或项目知识图谱扩展出的领域概念。",
+                "concept_ids": [],
+            })
+
+        data["concepts"] = [
+            concept for concept in data["concepts"]
+            if concept["id"] not in deleted_concepts
+        ]
+        existing_concepts = {concept["id"]: concept for concept in data["concepts"]}
+        for concept in custom_concepts:
+            if concept.get("id"):
+                existing_concepts[concept["id"]] = concept
+        data["concepts"] = list(existing_concepts.values())
+
+        existing_categories = {category["id"]: category for category in data["categories"]}
+        for category in custom_categories:
+            if category.get("id"):
+                existing_categories[category["id"]] = category
+        data["categories"] = list(existing_categories.values())
+
+        concept_ids_by_category = {}
+        for concept in data["concepts"]:
+            concept_ids_by_category.setdefault(concept.get("category") or "custom", []).append(concept["id"])
+        for category in data["categories"]:
+            merged_ids = list(dict.fromkeys([
+                *category.get("concept_ids", []),
+                *concept_ids_by_category.get(category["id"], []),
+            ]))
+            category["concept_ids"] = [cid for cid in merged_ids if cid in existing_concepts]
+
+        source_by_id = {source["id"]: source for source in data["sources"]}
+        for source in custom_sources:
+            if source.get("id"):
+                source_by_id[source["id"]] = source
+        data["sources"] = list(source_by_id.values())
+
+        relation_keys = {(r["source_id"], r["predicate"], r["target_id"]) for r in data["relations"]}
+        for relation in custom_relations:
+            key = (relation.get("source_id"), relation.get("predicate"), relation.get("target_id"))
+            if all(key) and key not in relation_keys:
+                data["relations"].append(relation)
+                relation_keys.add(key)
+        return data
+
+    def _with_stats(self, data: Dict) -> Dict:
+        data["stats"] = {
+            "categories": len(data["categories"]),
+            "concepts": len(data["concepts"]),
+            "sources": len(data["sources"]),
+            "relations": len(data["relations"]),
+        }
+        return data
+
     @staticmethod
     def _is_robotics_project(project: models.Project) -> bool:
         name = (project.name or "").lower()
@@ -864,24 +972,140 @@ class DomainKnowledgeBaseService:
         return mapping.get(scenario, mapping[models.ProjectScenario.general])
 
     def get_overview(self, project: models.Project) -> Dict:
-        if self._is_robotics_project(project):
-            data = copy.deepcopy(DOMAIN_KB)
-        else:
-            data = copy.deepcopy(GENERIC_DOMAIN_KB_TEMPLATE)
+        data = self._base_for_project(project)
+        data = self._merge_overlay(data, self._load_project_overlay(project.id))
+        return self._with_stats(data)
 
-        data["title"] = f"{project.name} · 领域知识库"
-        data["subtitle"] = self._scenario_subtitle(project.scenario)
-        data["description"] = (
-            f"该知识库与项目“{project.name}”绑定，用于在项目范围内组织概念、资料与知识关系，"
-            "避免系统级单一方向知识对所有项目造成耦合。"
-        )
-        data["stats"] = {
-            "categories": len(data["categories"]),
-            "concepts": len(data["concepts"]),
-            "sources": len(data["sources"]),
-            "relations": len(data["relations"]),
+    def upsert_concept(self, project: models.Project, payload: Dict) -> Dict:
+        overlay = self._load_project_overlay(project.id)
+        concepts = overlay.setdefault("concepts", [])
+        categories = overlay.setdefault("categories", [])
+        concept_id = (payload.get("id") or self._slug(payload.get("name", ""))).strip()
+        base_ids = {concept["id"] for concept in self._base_for_project(project)["concepts"]}
+        if concept_id in base_ids:
+            concept_id = f"custom-{concept_id}"
+
+        category_id = payload.get("category") or "custom"
+        concept = {
+            "id": concept_id,
+            "name": payload.get("name", "").strip(),
+            "aliases": payload.get("aliases", []),
+            "category": category_id,
+            "summary": payload.get("summary", "").strip(),
+            "prerequisites": payload.get("prerequisites", []),
+            "related": payload.get("related", []),
+            "source_ids": payload.get("source_ids", []),
+            "key_questions": payload.get("key_questions", []),
         }
-        return data
+        if not concept["name"]:
+            raise ValueError("Concept name cannot be empty")
+
+        replaced = False
+        for idx, row in enumerate(concepts):
+            if row.get("id") == concept_id:
+                concepts[idx] = concept
+                replaced = True
+                break
+        if not replaced:
+            concepts.append(concept)
+
+        deleted = set(overlay.get("deleted_concept_ids", []))
+        deleted.discard(concept_id)
+        overlay["deleted_concept_ids"] = sorted(deleted)
+
+        if not any(category.get("id") == category_id for category in categories):
+            categories.append({
+                "id": category_id,
+                "title": "项目自定义概念" if category_id == "custom" else category_id,
+                "description": "项目级可编辑领域概念。",
+                "concept_ids": [concept_id],
+            })
+        else:
+            for category in categories:
+                if category.get("id") == category_id:
+                    category["concept_ids"] = list(dict.fromkeys([*category.get("concept_ids", []), concept_id]))
+
+        self._save_project_overlay(project.id, overlay)
+        return self.get_overview(project)
+
+    def delete_concept(self, project: models.Project, concept_id: str) -> Dict:
+        overlay = self._load_project_overlay(project.id)
+        overlay["concepts"] = [
+            concept for concept in overlay.get("concepts", [])
+            if concept.get("id") != concept_id
+        ]
+        deleted = set(overlay.get("deleted_concept_ids", []))
+        base_ids = {concept["id"] for concept in self._base_for_project(project)["concepts"]}
+        if concept_id in base_ids:
+            deleted.add(concept_id)
+        overlay["deleted_concept_ids"] = sorted(deleted)
+        for category in overlay.get("categories", []):
+            category["concept_ids"] = [
+                cid for cid in category.get("concept_ids", [])
+                if cid != concept_id
+            ]
+        self._save_project_overlay(project.id, overlay)
+        return self.get_overview(project)
+
+    def suggest_concepts_from_kg(self, db, project: models.Project, limit: int = 20) -> Dict:
+        overview = self.get_overview(project)
+        existing = {
+            item.lower()
+            for concept in overview["concepts"]
+            for item in [concept["name"], concept["id"], *concept.get("aliases", [])]
+            if item
+        }
+        paper_ids = [
+            pid for (pid,) in db.query(models.Paper.id).filter(models.Paper.project_id == project.id).all()
+        ]
+        if not paper_ids:
+            return {"items": [], "total": 0}
+
+        rows = (
+            db.query(models.KGEntity)
+            .join(
+                models.KGStatement,
+                (models.KGStatement.subject_entity_id == models.KGEntity.id) |
+                (models.KGStatement.object_entity_id == models.KGEntity.id),
+            )
+            .filter(models.KGStatement.paper_id.in_(paper_ids))
+            .all()
+        )
+        counts = {}
+        for entity in rows:
+            counts[entity.id] = counts.get(entity.id, 0) + 1
+
+        suggestions = []
+        category_by_type = {
+            "Method": "methods",
+            "Dataset": "data-benchmarks",
+            "Metric": "evaluation",
+            "Task": "tasks",
+            "Platform": "platforms",
+        }
+        seen = set()
+        for entity in rows:
+            if entity.id in seen:
+                continue
+            seen.add(entity.id)
+            name_key = (entity.display_name or entity.canonical_name or "").lower()
+            canonical_key = (entity.canonical_name or "").lower()
+            already = name_key in existing or canonical_key in existing
+            suggestions.append({
+                "entity_id": entity.id,
+                "entity_type": entity.entity_type,
+                "name": entity.display_name,
+                "canonical_name": entity.canonical_name,
+                "suggested_category": category_by_type.get(entity.entity_type, "custom"),
+                "aliases": [entity.canonical_name] if entity.canonical_name != entity.display_name else [],
+                "summary": f"从项目知识图谱中发现的 {entity.entity_type} 实体，可作为领域知识库概念维护。",
+                "evidence_count": counts.get(entity.id, 0),
+                "already_in_kb": already,
+            })
+
+        suggestions.sort(key=lambda item: (item["already_in_kb"], -item["evidence_count"], item["name"]))
+        suggestions = suggestions[:limit]
+        return {"items": suggestions, "total": len(suggestions)}
 
     @staticmethod
     def _tokenize(query: str) -> List[str]:

@@ -215,6 +215,67 @@ python eval/run_eval.py --mode rag
 
 ---
 
+### 问题 H002: RAG 召回命中但证据排序靠后
+**表现:** 正确证据存在于向量库，但排序在 Top-K 之外，回答引用了较弱或无关片段。
+
+**根因分析:**
+```
+- 查询词与论文中的术语不一致，例如“泛化” vs “out-of-distribution”
+- hash embedding 或轻量 embedding 的语义召回能力有限
+- 表格、图注、OCR 文本未被纳入或权重不足
+- KG 命中与向量命中没有合并排序
+```
+
+**修复方案:**
+```python
+# 文件: backend/services/rag_service.py
+# 1. 保留 hybrid 检索：vector_score + lexical_score
+# 2. 针对 table/figure 增加 source_type 过滤和权重
+# 3. 对 KG 命中的实体相关片段做 rerank boost
+# 4. 在前端展示 retrieval_stats，定位是召回不足还是阈值过严
+```
+
+**验证方式:**
+```bash
+python eval/run_eval.py --mode rag --report-dir eval/reports
+python eval/compare_reports.py eval/reports/base.json eval/reports/current.json --fail-on-regression 0.05
+```
+
+**修复难度:** ⭐⭐⭐ (中等)
+**预期效果:** context_relevance 稳定提升，RAG 答案减少“证据不足”的误拒答。
+
+---
+
+### 问题 E003: 结构化抽取结果可读但综述不可用
+**表现:** 4D 抽取字段有内容，但报告生成只复述表格，缺少研究脉络、方法分类和有引用的综合判断。
+
+**根因分析:**
+```
+- 报告生成直接拼模板，缺少 evidence bundle 到段落的综合生成步骤
+- 引用编号与段落结论没有强绑定
+- 缺少章节级质量检查，LLM 可能忘记引用来源
+```
+
+**修复方案:**
+```python
+# 文件: backend/services/report_service.py
+# 1. 先构造 Evidence Bundle：paper metadata + 4D extraction + KG facts + citations
+# 2. 调用 LLM 生成章节 JSON sections
+# 3. 保留结构化对比表作为附录，而非主体
+# 4. 后处理检查每节是否含引用；缺失时追加“证据来源”
+```
+
+**验证方式:**
+```bash
+python eval/run_eval.py --mode quick --report-dir eval/reports
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest tests/test_report_api.py -q
+```
+
+**修复难度:** ⭐⭐ (简单)
+**预期效果:** 报告从“资料汇总”升级为“可审阅综述草稿”。
+
+---
+
 ## 🟡 中优先级问题
 
 ### 问题 C001: Chunking 策略导致信息断裂

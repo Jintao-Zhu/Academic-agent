@@ -12,6 +12,45 @@ from backend.database import Base, get_db
 from backend.main import app
 
 
+UNIT_TEST_FILES = {
+    "test_arxiv_client.py",
+    "test_citation_matcher.py",
+    "test_llm_client.py",
+    "test_reference_parser.py",
+    "test_scholarly_client.py",
+}
+
+INTEGRATION_TEST_FILES = {
+    "test_context_memory.py",
+    "test_kg_mvp.py",
+    "test_parse_pipeline.py",
+    "test_rag_api.py",
+    "test_reference_import_api.py",
+    "test_report_api.py",
+}
+
+SLOW_TEST_FILES = {
+    "test_matrix_api.py",
+    "test_parse_pipeline.py",
+    "test_report_api.py",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    """按文件名自动给现有测试分层，避免每个用例重复写 marker。"""
+    for item in items:
+        filename = os.path.basename(str(item.fspath))
+        if filename in UNIT_TEST_FILES:
+            item.add_marker(pytest.mark.unit)
+        elif filename in INTEGRATION_TEST_FILES:
+            item.add_marker(pytest.mark.integration)
+        else:
+            item.add_marker(pytest.mark.api)
+
+        if filename in SLOW_TEST_FILES:
+            item.add_marker(pytest.mark.slow)
+
+
 @pytest.fixture(autouse=True)
 def test_db():
     engine = create_engine(TEST_DB_URL, connect_args={"check_same_thread": False})

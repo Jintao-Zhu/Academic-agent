@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -132,6 +133,77 @@ class ScholarlyClient:
         data = self._get_json(url, params=params)
         results = (data or {}).get("results") or []
         return [self._openalex_work_to_metadata(work) for work in results if work]
+
+    def search_openalex_citing(
+        self,
+        doi: str | None = None,
+        title: str | None = None,
+        openalex_id: str | None = None,
+        max_results: int = 20,
+    ) -> list[ArxivPaperMetadata]:
+        """Find papers that cite the given work via OpenAlex."""
+        work = self._resolve_openalex_work(doi=doi, title=title, openalex_id=openalex_id)
+        if not work:
+            return []
+
+        per_page = max(1, min(int(max_results or 20), 50))
+        mailto = os.getenv("SCHOLARLY_API_MAILTO", "")
+        params: dict[str, Any] = {"per-page": per_page}
+        if mailto:
+            params["mailto"] = mailto
+
+        cited_by_url = work.get("cited_by_api_url")
+        if cited_by_url:
+            data = self._get_json(cited_by_url, params=params)
+        else:
+            work_id = _clean_text(work.get("id"))
+            short_id = work_id.rstrip("/").rsplit("/", 1)[-1] if work_id else ""
+            if not short_id:
+                return []
+            params["filter"] = f"cites:{short_id}"
+            data = self._get_json(f"{self.openalex_base_url.rstrip('/')}/works", params=params)
+
+        results = (data or {}).get("results") or []
+        papers = []
+        for item in results:
+            metadata = self._openalex_work_to_metadata(item)
+            metadata.source = "openalex_citing"
+            papers.append(metadata)
+        return papers
+
+    def _resolve_openalex_work(
+        self,
+        doi: str | None = None,
+        title: str | None = None,
+        openalex_id: str | None = None,
+    ) -> dict | None:
+        mailto = os.getenv("SCHOLARLY_API_MAILTO", "")
+        params = {"mailto": mailto} if mailto else None
+        if openalex_id:
+            raw = openalex_id.strip()
+            if raw.startswith("https://"):
+                url = raw
+            else:
+                url = f"{self.openalex_base_url.rstrip('/')}/works/{raw}"
+            data = self._get_json(url, params=params)
+            if data:
+                return data
+
+        clean_doi = (doi or "").strip().removeprefix("https://doi.org/")
+        if clean_doi:
+            url = f"{self.openalex_base_url.rstrip('/')}/works/doi:{quote(clean_doi, safe='')}"
+            data = self._get_json(url, params=params)
+            if data:
+                return data
+
+        results = self.search_openalex_by_title(title or "", max_results=1)
+        if not results:
+            return None
+        # Re-query the exact OpenAlex URL when title search only returned normalized metadata.
+        candidate = results[0]
+        if candidate.abs_url and "openalex.org/" in candidate.abs_url:
+            return self._get_json(candidate.abs_url, params=params)
+        return None
 
     def _get_json(self, url: str, params: dict | None = None) -> dict | None:
         headers = {"User-Agent": self.user_agent}

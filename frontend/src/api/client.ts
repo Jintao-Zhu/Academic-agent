@@ -18,17 +18,21 @@ import type {
   MatrixResponse,
   GapAnalysisRequest,
   GapAnalysisResponse,
+  ReportGenerateRequest,
+  ReportGenerateResponse,
   RAGQueryRequest,
   RAGQueryResponse,
   DocumentNodeResponse,
   AssetResponse,
   ReferenceResponse,
   ReferenceDiscoverRequest,
+  ReferenceCitingDiscoverRequest,
   ReferenceDiscoverResponse,
   ReferenceCandidateResponse,
   ReferenceImportRequest,
   ReferenceImportResponse,
   PaperReferenceEdgeListResponse,
+  ReferenceGraphResponse,
   LLMSettingsRequest,
   LLMSettingsResponse,
   LLMTestResponse,
@@ -40,11 +44,24 @@ import type {
   ExtractionEvidenceResponse,
   VisionAnalysisResponse,
   VisionAnalysisResult,
+  AssetDeepDiveResponse,
+  AssetKGFactBuildResponse,
   KGPaperFactsResponse,
   KGConflictListResponse,
   KGBuildResponse,
+  KGRebuildProjectResponse,
+  KGProjectGraphResponse,
   DomainKBOverviewResponse,
   DomainKBSearchResponse,
+  DomainKBConceptUpsertRequest,
+  DomainKBMutationResponse,
+  DomainKBSuggestionListResponse,
+  SessionStateResponse,
+  ConversationTurnResponse,
+  ConversationSummaryResponse,
+  MemoryItemResponse,
+  ContextBuildRequest,
+  CompactSessionResponse,
 } from '../types/api';
 
 const runtimeHost = typeof window !== 'undefined' ? window.location.hostname : 'localhost'
@@ -235,6 +252,17 @@ class APIClient {
     });
   }
 
+  async discoverCitingReferences(
+    projectId: number,
+    paperId: number,
+    data: ReferenceCitingDiscoverRequest = {}
+  ): Promise<ReferenceDiscoverResponse> {
+    return this.request(`/api/projects/${projectId}/papers/${paperId}/references/discover-citing`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
   async getReferenceCandidates(
     projectId: number,
     paperId: number
@@ -258,6 +286,10 @@ class APIClient {
     paperId: number
   ): Promise<PaperReferenceEdgeListResponse> {
     return this.request(`/api/projects/${projectId}/papers/${paperId}/references`);
+  }
+
+  async getProjectReferenceGraph(projectId: number): Promise<ReferenceGraphResponse> {
+    return this.request(`/api/projects/${projectId}/references/graph`);
   }
 
   // ========================================================================
@@ -284,6 +316,16 @@ class APIClient {
     });
   }
 
+  async generateReport(
+    projectId: number,
+    data: ReportGenerateRequest
+  ): Promise<ReportGenerateResponse> {
+    return this.request(`/api/projects/${projectId}/report/generate`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
   // ========================================================================
   // RAG 检索
   // ========================================================================
@@ -305,6 +347,45 @@ class APIClient {
   }
 
   // ========================================================================
+  // 上下文记忆
+  // ========================================================================
+
+  async getSessionState(sessionId: string, projectId: number): Promise<SessionStateResponse> {
+    const params = new URLSearchParams({ project_id: String(projectId) })
+    return this.request(`/api/context/sessions/${encodeURIComponent(sessionId)}/state?${params.toString()}`)
+  }
+
+  async getRecentTurns(sessionId: string, limit = 8): Promise<ConversationTurnResponse[]> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    return this.request(`/api/context/sessions/${encodeURIComponent(sessionId)}/recent?${params.toString()}`)
+  }
+
+  async getSessionSummaries(sessionId: string): Promise<ConversationSummaryResponse[]> {
+    return this.request(`/api/context/sessions/${encodeURIComponent(sessionId)}/summaries`)
+  }
+
+  async getProjectMemories(projectId: number, sessionId?: string): Promise<MemoryItemResponse[]> {
+    const params = new URLSearchParams()
+    if (sessionId) params.set('session_id', sessionId)
+    const suffix = params.toString() ? `?${params.toString()}` : ''
+    return this.request(`/api/context/projects/${projectId}/memories${suffix}`)
+  }
+
+  async compactSessionMemory(sessionId: string, projectId: number): Promise<CompactSessionResponse> {
+    return this.request(`/api/context/sessions/${encodeURIComponent(sessionId)}/compact`, {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId }),
+    })
+  }
+
+  async buildContext(data: ContextBuildRequest): Promise<Record<string, unknown>> {
+    return this.request('/api/context/build', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    })
+  }
+
+  // ========================================================================
   // KG 图谱
   // ========================================================================
 
@@ -314,6 +395,25 @@ class APIClient {
 
   async buildPaperKG(paperId: number): Promise<KGBuildResponse> {
     return this.request(`/api/kg/papers/${paperId}/build`, {
+      method: 'POST',
+    })
+  }
+
+  async getProjectKGGraph(
+    projectId: number,
+    options: { status?: string; entityTypes?: string[]; limit?: number } = {}
+  ): Promise<KGProjectGraphResponse> {
+    const params = new URLSearchParams()
+    params.set('status', options.status ?? 'trusted')
+    params.set('limit', String(options.limit ?? 250))
+    if (options.entityTypes?.length) {
+      params.set('entity_types', options.entityTypes.join(','))
+    }
+    return this.request(`/api/kg/projects/${projectId}/graph?${params.toString()}`)
+  }
+
+  async rebuildProjectKG(projectId: number): Promise<KGRebuildProjectResponse> {
+    return this.request(`/api/kg/projects/${projectId}/rebuild`, {
       method: 'POST',
     })
   }
@@ -333,6 +433,24 @@ class APIClient {
   async searchDomainKB(projectId: number, query: string, limit = 5): Promise<DomainKBSearchResponse> {
     const params = new URLSearchParams({ q: query, limit: String(limit) })
     return this.request(`/api/projects/${projectId}/domain-kb/search?${params.toString()}`)
+  }
+
+  async saveDomainKBConcept(projectId: number, data: DomainKBConceptUpsertRequest): Promise<DomainKBMutationResponse> {
+    return this.request(`/api/projects/${projectId}/domain-kb/concepts`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    })
+  }
+
+  async deleteDomainKBConcept(projectId: number, conceptId: string): Promise<DomainKBMutationResponse> {
+    return this.request(`/api/projects/${projectId}/domain-kb/concepts/${encodeURIComponent(conceptId)}`, {
+      method: 'DELETE',
+    })
+  }
+
+  async getDomainKBSuggestions(projectId: number, limit = 20): Promise<DomainKBSuggestionListResponse> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    return this.request(`/api/projects/${projectId}/domain-kb/suggestions?${params.toString()}`)
   }
 
   // ========================================================================
@@ -425,6 +543,22 @@ class APIClient {
     return this.request(`/api/papers/${paperId}/ocr-analyze?force=${force}`, {
       method: 'POST',
     });
+  }
+
+  async deepAnalyzeAsset(paperId: number, assetId: number): Promise<AssetDeepDiveResponse> {
+    return this.request(`/api/papers/${paperId}/assets/${assetId}/deep-analyze`, {
+      method: 'POST',
+    });
+  }
+
+  async buildAssetKGFacts(paperId: number, assetId: number): Promise<AssetKGFactBuildResponse> {
+    return this.request(`/api/papers/${paperId}/assets/${assetId}/kg-facts`, {
+      method: 'POST',
+    });
+  }
+
+  getAssetTableExportUrl(paperId: number, assetId: number, format: 'csv' | 'json' = 'csv'): string {
+    return `${this.baseURL}/api/papers/${paperId}/assets/${assetId}/table/export?format=${format}`;
   }
 }
 

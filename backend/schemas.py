@@ -153,6 +153,42 @@ class AssetResponse(BaseModel):
         from_attributes = True
 
 
+class AssetResultFact(BaseModel):
+    method: str = Field(description="识别到的方法/模型")
+    dataset: Optional[str] = Field(None, description="识别到的数据集/任务/基准")
+    metric: str = Field(description="识别到的指标")
+    value: str = Field(description="指标值")
+    row_index: int = Field(description="来源表格行号，从 0 开始")
+    column_index: Optional[int] = Field(None, description="来源表格列号，从 0 开始")
+    confidence: float = Field(description="启发式置信度")
+    evidence: str = Field(description="表格行证据串")
+    asset_id: int = Field(description="来源资源 ID")
+    page: Optional[int] = Field(None, description="来源页码")
+
+
+class AssetQualityFlag(BaseModel):
+    code: str = Field(description="质量标记代码")
+    severity: str = Field(description="严重级别: low/medium/high")
+    message: str = Field(description="可读说明")
+
+
+class AssetDeepDiveResponse(BaseModel):
+    asset_id: int = Field(description="资源 ID")
+    paper_id: Optional[int] = Field(None, description="论文 ID")
+    asset_type: str = Field(description="资源类型")
+    table: Dict[str, Any] = Field(default_factory=dict, description="规范化表格结构")
+    result_facts: List[AssetResultFact] = Field(default_factory=list, description="结果事实候选")
+    figure_profile: Dict[str, Any] = Field(default_factory=dict, description="架构图/结果图解析概览")
+    quality_flags: List[AssetQualityFlag] = Field(default_factory=list, description="质量标记")
+
+
+class AssetKGFactBuildResponse(BaseModel):
+    asset_id: int = Field(description="资源 ID")
+    created_statements: int = Field(description="创建或复用的 KG statement 数量")
+    statement_ids: List[int] = Field(default_factory=list, description="KG statement ID 列表")
+    result_facts: List[AssetResultFact] = Field(default_factory=list, description="入图谱的候选事实")
+
+
 class ExtractionEvidenceResponse(BaseModel):
     """4D 证据条目"""
     id: int
@@ -282,6 +318,50 @@ class GapAnalysisResponse(BaseModel):
     llm_summary: Optional[str] = Field(None, description="LLM 生成的总体分析摘要")
 
 
+class ReportGenerateRequest(BaseModel):
+    """项目报告生成请求"""
+    report_type: str = Field(
+        default="literature_review",
+        description="报告类型: literature_review/technical_report/gap_report",
+    )
+    language: str = Field(default="zh", description="输出语言: zh/en")
+    topic: Optional[str] = Field(None, description="报告主题或聚焦问题")
+    paper_ids: Optional[List[int]] = Field(None, description="限定纳入报告的论文 ID")
+    include_gap: bool = Field(default=True, description="是否包含 Gap 分析章节")
+    include_kg: bool = Field(default=True, description="是否包含 KG 结构化事实章节")
+    include_references: bool = Field(default=True, description="是否包含参考文献/引用清单")
+    citation_style: str = Field(default="numeric", description="引用样式: numeric/author_year")
+
+
+class ReportSection(BaseModel):
+    id: str
+    title: str
+    content: str
+
+
+class ReportSourceRef(BaseModel):
+    paper_id: int
+    citation_key: str
+    title: str
+    authors: Optional[str] = None
+    year: Optional[int] = None
+    doi: Optional[str] = None
+    source_type: Optional[str] = None
+
+
+class ReportGenerateResponse(BaseModel):
+    project_id: int
+    title: str
+    report_type: str
+    language: str
+    format: str = "markdown"
+    markdown: str
+    outline: List[ReportSection]
+    sources: List[ReportSourceRef]
+    stats: Dict[str, Any]
+    generated_at: datetime
+
+
 class ParseTaskResponse(BaseModel):
     id: int = Field(description="任务 ID")
     paper_id: int = Field(description="论文 ID")
@@ -314,6 +394,10 @@ class RAGQueryRequest(BaseModel):
     """RAG 检索问答请求"""
     question: str = Field(description="用户问题")
     top_k: int = Field(5, ge=1, le=50, description="返回的最相关文档块数量")
+    paper_ids: Optional[List[int]] = Field(None, description="限定检索的论文 ID 列表，必须属于当前项目")
+    source_types: Optional[List[str]] = Field(None, description="限定证据类型: text/figure/table")
+    min_score: Optional[float] = Field(None, ge=-1.0, le=1.0, description="覆盖默认最低检索分数")
+    retrieval_mode: Optional[str] = Field("hybrid", description="检索模式: hybrid/vector")
     session_id: Optional[str] = Field(None, description="会话 ID，用于上下文记忆管理")
     current_task_type: Optional[str] = Field(None, description="任务类型: summary/compare/gap_analysis/qa/graph_build/report")
     output_mode: Optional[str] = Field(None, description="输出模式: table/paragraph/report/graph")
@@ -329,6 +413,8 @@ class RAGSource(BaseModel):
     page: Optional[int] = Field(None, description="页码")
     content: str = Field(description="文档块内容")
     score: float = Field(description="相似度得分")
+    vector_score: Optional[float] = Field(None, description="向量相似度得分")
+    lexical_score: Optional[float] = Field(None, description="关键词覆盖得分")
     source_type: str = Field("text", description="来源类型: text/figure/table")
     asset_id: Optional[int] = Field(None, description="关联资源 ID")
     caption: Optional[str] = Field(None, description="图表标题")
@@ -492,6 +578,51 @@ class KGPaperFactsResponse(BaseModel):
     evidences: List[KGEvidenceLinkResponse]
 
 
+class KGProjectGraphNode(BaseModel):
+    id: int
+    entity_type: str
+    label: str
+    canonical_name: str
+    paper_count: int = 0
+    statement_count: int = 0
+
+
+class KGProjectGraphEdge(BaseModel):
+    id: int
+    source_id: int
+    target_id: int
+    predicate: str
+    statement_type: str
+    status: str
+    paper_id: int
+    value_text: Optional[str] = None
+    value_num: Optional[str] = None
+    confidence: Optional[str] = None
+    evidence_count: int = 0
+
+
+class KGProjectResultItem(BaseModel):
+    statement_id: int
+    paper_id: int
+    paper_title: str
+    method: str
+    dataset: str
+    metric: str
+    value_num: Optional[str] = None
+    value_text: Optional[str] = None
+    unit: Optional[str] = None
+    confidence: Optional[str] = None
+    status: str
+
+
+class KGProjectGraphResponse(BaseModel):
+    project_id: int
+    nodes: List[KGProjectGraphNode]
+    edges: List[KGProjectGraphEdge]
+    results: List[KGProjectResultItem]
+    stats: Dict[str, Any]
+
+
 class KGMethodResultItem(BaseModel):
     paper_id: int
     method: str
@@ -593,6 +724,41 @@ class DomainKBSearchResponse(BaseModel):
     stats: Dict[str, int]
 
 
+class DomainKBConceptUpsertRequest(BaseModel):
+    id: Optional[str] = Field(None, description="概念 ID；为空时由名称生成")
+    name: str = Field(description="概念名称")
+    category: str = Field(default="custom", description="所属分类 ID")
+    summary: str = Field(default="", description="概念定义/说明")
+    aliases: List[str] = Field(default_factory=list)
+    prerequisites: List[str] = Field(default_factory=list)
+    related: List[str] = Field(default_factory=list)
+    source_ids: List[str] = Field(default_factory=list)
+    key_questions: List[str] = Field(default_factory=list)
+
+
+class DomainKBMutationResponse(BaseModel):
+    success: bool
+    message: str
+    overview: DomainKBOverviewResponse
+
+
+class DomainKBSuggestionResponse(BaseModel):
+    entity_id: int
+    entity_type: str
+    name: str
+    canonical_name: str
+    suggested_category: str
+    aliases: List[str] = Field(default_factory=list)
+    summary: str
+    evidence_count: int = 0
+    already_in_kb: bool = False
+
+
+class DomainKBSuggestionListResponse(BaseModel):
+    items: List[DomainKBSuggestionResponse]
+    total: int
+
+
 # ==========================
 # 外部导入 Schema
 # ==========================
@@ -644,6 +810,12 @@ class ReferenceDiscoverRequest(BaseModel):
     max_references: int = Field(default=50, ge=1, le=100, description="最多处理参考文献数，硬上限 100")
     match_by_title: bool = Field(default=True, description="没有 arXiv ID 时是否用标题检索 arXiv 候选")
     include_low_confidence: bool = Field(default=True, description="是否保留低置信和歧义候选供用户确认")
+
+
+class ReferenceCitingDiscoverRequest(BaseModel):
+    """向后引用发现请求"""
+    max_results: int = Field(default=20, ge=1, le=50, description="最多发现多少篇引用当前论文的候选")
+    include_existing: bool = Field(default=True, description="是否返回项目内已经存在的候选")
 
 
 class ReferenceCandidateResponse(BaseModel):
@@ -731,6 +903,47 @@ class PaperReferenceEdgeResponse(BaseModel):
 class PaperReferenceEdgeListResponse(BaseModel):
     items: List[PaperReferenceEdgeResponse]
     total: int
+
+
+class ReferenceGraphNode(BaseModel):
+    id: str
+    node_type: str = Field(description="paper/candidate")
+    paper_id: Optional[int] = None
+    candidate_id: Optional[int] = None
+    title: str
+    authors: Optional[str] = None
+    year: Optional[int] = None
+    doi: Optional[str] = None
+    arxiv_id: Optional[str] = None
+    source: Optional[str] = None
+    status: Optional[str] = None
+    pool_layer: str = Field(description="seed/cited/citing/cited_candidate/citing_candidate")
+    import_status: Optional[str] = None
+    match_status: Optional[str] = None
+    confidence: float = 0.0
+    abs_url: Optional[str] = None
+    pdf_url: Optional[str] = None
+
+
+class ReferenceGraphEdge(BaseModel):
+    id: str
+    edge_type: str = Field(description="paper_edge/candidate_edge")
+    source_id: str
+    target_id: str
+    relation_type: str = "cites"
+    source_paper_id: Optional[int] = None
+    target_paper_id: Optional[int] = None
+    candidate_id: Optional[int] = None
+    confidence: float = 0.0
+    source: str = "reference_import"
+    import_status: Optional[str] = None
+
+
+class ReferenceGraphResponse(BaseModel):
+    project_id: int
+    nodes: List[ReferenceGraphNode]
+    edges: List[ReferenceGraphEdge]
+    stats: Dict[str, Any]
 
 
 # ==========================

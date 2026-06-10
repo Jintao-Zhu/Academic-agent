@@ -209,6 +209,32 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest tests -q
 
 说明：某些 Linux 环境可能存在系统级 pytest 插件污染，建议保留 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1。
 
+推荐的分层测试命令：
+
+```bash
+# 快速本地检查：单元 + API，排除慢用例和真实网络
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -m "(unit or api) and not slow and not network" -q
+
+# 关键集成链路：RAG / KG / 报告等，仍排除慢用例
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -m "integration and not slow and not network" -q
+
+# 完整测试
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest tests -q
+```
+
+### 自动评测
+
+```bash
+# 快速黄金集评测，并输出标准 JSON 到 eval/reports/
+python eval/run_eval.py --mode quick --report-dir eval/reports
+
+# CI 质量门禁：低于 0.80 返回非零退出码
+python eval/run_eval.py --mode ci --fail-under 0.80 --report-dir eval/reports
+
+# 对比两次评测报告
+python eval/compare_reports.py eval/reports/report_quick_old.json eval/reports/report_quick_new.json --fail-on-regression 0.05
+```
+
 ### 前端构建
 
 ```bash

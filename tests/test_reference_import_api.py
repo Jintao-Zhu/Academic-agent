@@ -8,6 +8,7 @@ from backend.api.reference_import_router import (
 )
 from backend.services.arxiv_client import ArxivClient, ArxivPaperMetadata
 from backend.services.scholarly_client import ScholarlyClient
+from backend.services.reference_import_service import ReferenceImportService
 
 
 def _db_session_from_app():
@@ -157,6 +158,27 @@ def _mock_crossref(monkeypatch):
     monkeypatch.setattr(ScholarlyClient, "get_crossref_by_doi", fake_get_by_doi)
 
 
+def _mock_openalex_citing(monkeypatch):
+    def fake_search_openalex_citing(self, doi=None, title=None, openalex_id=None, max_results=20):
+        return [
+            ArxivPaperMetadata(
+                arxiv_id="",
+                title="New Paper Citing Source",
+                authors=["Cora Citation"],
+                summary="A paper that cites the source paper.",
+                published_at=datetime(2025, 2, 3),
+                updated_at=datetime(2025, 2, 4),
+                categories=["OpenAlex Test Venue"],
+                abs_url="https://openalex.org/W999",
+                pdf_url="https://example.org/citing.pdf",
+                doi="10.5555/citing.2025",
+                source="openalex_citing",
+            )
+        ]
+
+    monkeypatch.setattr(ScholarlyClient, "search_openalex_citing", fake_search_openalex_citing)
+
+
 def test_discover_api_creates_parsed_references_and_candidates(monkeypatch):
     _mock_arxiv(monkeypatch)
     db, gen, project, paper = _create_source_paper_with_arxiv_refs()
@@ -282,6 +304,51 @@ def test_import_api_metadata_only_creates_paper_edge_and_no_task(monkeypatch):
         assert edges.total == 1
         assert edges.items[0].target_paper_id == target_id
         assert edges.items[0].arxiv_id == "2304.13705"
+
+        graph = ReferenceImportService(db).get_project_reference_graph(project.id)
+        assert graph["stats"]["paper_edges"] == 1
+        assert any(node["pool_layer"] == "cited" and node["paper_id"] == target_id for node in graph["nodes"])
+        assert any(edge["source_id"] == f"paper:{paper.id}" and edge["target_id"] == f"paper:{target_id}" for edge in graph["edges"])
+    finally:
+        _close_db(db, gen)
+
+
+def test_discover_citing_candidates_and_import_backward_edge(monkeypatch):
+    _mock_openalex_citing(monkeypatch)
+    db, gen, project, paper = _create_source_paper_with_arxiv_refs()
+    try:
+        paper.doi = "10.1234/source.2024"
+        db.add(paper)
+        db.commit()
+
+        service = ReferenceImportService(db)
+        discover = service.discover_citing_papers_for_paper(project.id, paper.id, max_results=10)
+        assert discover["matched_count"] == 1
+        assert discover["candidates"][0]["source"] == "openalex_citing"
+
+        graph_before = service.get_project_reference_graph(project.id)
+        candidate = discover["candidates"][0]
+        assert any(
+            edge["source_id"] == f"candidate:{candidate['id']}" and edge["target_id"] == f"paper:{paper.id}"
+            for edge in graph_before["edges"]
+        )
+
+        result = import_reference_candidates(
+            project.id,
+            paper.id,
+            schemas.ReferenceImportRequest(candidate_ids=[candidate["id"]]),
+            db,
+        )
+        citing_paper_id = result["created_paper_ids"][0]
+        edge = db.query(models.PaperReferenceEdge).filter(
+            models.PaperReferenceEdge.reference_candidate_id == candidate["id"]
+        ).first()
+        assert edge.source_paper_id == citing_paper_id
+        assert edge.target_paper_id == paper.id
+        assert edge.source == "backward_citation"
+
+        graph_after = service.get_project_reference_graph(project.id)
+        assert any(node["pool_layer"] == "citing" and node["paper_id"] == citing_paper_id for node in graph_after["nodes"])
     finally:
         _close_db(db, gen)
 

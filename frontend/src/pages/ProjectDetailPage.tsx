@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { FileUp, FileText, Grid3X3, Target, MessageSquare, ArrowLeft, BookOpen, Loader2, Play, Sparkles, Search } from 'lucide-react'
+import { FileUp, FileText, Grid3X3, Target, MessageSquare, ArrowLeft, BookOpen, Loader2, Play, Sparkles, Search, BrainCircuit, GitBranch } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
@@ -12,6 +12,9 @@ import { GapTab } from '@/components/project/GapTab'
 import { RagTab } from '@/components/project/RagTab'
 import { KGTab } from '@/components/project/KGTab'
 import { ReferenceImportDialog } from '@/components/project/ReferenceImportDialog'
+import { ResearchMemoryPanel } from '@/components/project/ResearchMemoryPanel'
+import { ReportTab } from '@/components/project/ReportTab'
+import { ReferenceNetworkTab } from '@/components/project/ReferenceNetworkTab'
 import { SCENARIO_UI_CONFIG } from '@/config/scenarioConfig'
 import { apiClient } from '@/api/client'
 import { PaperStatus, ProjectScenario, TaskStatus } from '@/types/api'
@@ -20,9 +23,12 @@ import type { PaperResponse } from '@/types/api'
 const TABS = [
   { id: 'papers', label: '文献列表', icon: FileText },
   { id: 'kg', label: '知识图谱', icon: Sparkles },
+  { id: 'references', label: '引用网络', icon: GitBranch },
   { id: 'matrix', label: '对比矩阵', icon: Grid3X3 },
   { id: 'gap', label: 'Gap 分析', icon: Target },
+  { id: 'report', label: '报告生成', icon: FileText },
   { id: 'rag', label: '跨文献对话', icon: MessageSquare },
+  { id: 'memory', label: '研究记忆', icon: BrainCircuit },
 ]
 
 function statusBadge(status: PaperStatus) {
@@ -128,6 +134,16 @@ export default function ProjectDetailPage() {
   const [activeTab, setActiveTab] = useState('papers')
   const [isImportOpen, setIsImportOpen] = useState(false)
   const pid = Number(projectId)
+  const [sessionId] = useState(() => {
+    const fallback = `project-${pid}-default-session`
+    if (!Number.isInteger(pid) || pid <= 0 || typeof window === 'undefined') return fallback
+    const key = `structura:project:${pid}:active-session`
+    const existing = window.localStorage.getItem(key)
+    if (existing) return existing
+    const next = `project-${pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    window.localStorage.setItem(key, next)
+    return next
+  })
 
   const { data: project } = useQuery({
     queryKey: ['project', pid],
@@ -312,9 +328,22 @@ export default function ProjectDetailPage() {
 
         {activeTab === 'kg' && <KGTab projectId={pid} paperIds={paperIds} />}
 
+        {activeTab === 'references' && <ReferenceNetworkTab projectId={pid} papers={papers?.items ?? []} />}
+
         {activeTab === 'gap' && <GapTab projectId={pid} scenario={currentScenario} />}
 
-        {activeTab === 'rag' && <RagTab projectId={pid} scenario={currentScenario} />}
+        {activeTab === 'report' && <ReportTab projectId={pid} papers={papers?.items ?? []} />}
+
+        {activeTab === 'rag' && (
+          <RagTab
+            projectId={pid}
+            scenario={currentScenario}
+            sessionId={sessionId}
+            papers={papers?.items ?? []}
+          />
+        )}
+
+        {activeTab === 'memory' && <ResearchMemoryPanel projectId={pid} sessionId={sessionId} />}
       </motion.div>
     </div>
   )

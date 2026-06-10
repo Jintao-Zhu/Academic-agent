@@ -101,7 +101,10 @@ class ContextManager:
             pid for (pid,) in
             self.db.query(models.Paper.id).filter(models.Paper.project_id == project_id).all()
         ]
-        passages = rag_service._vector_retrieve(self.db, paper_ids, query, top_k=top_k) if paper_ids else []
+        if paper_ids:
+            passages, _stats = rag_service._vector_retrieve(self.db, paper_ids, query, top_k=top_k)
+        else:
+            passages = []
 
         return EvidencePacker.build_evidence_pack(
             query=query,

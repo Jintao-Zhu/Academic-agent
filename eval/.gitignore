@@ -1,21 +1,21 @@
 # Academic Agent Evaluation - .gitignore
 
 # 评测报告（但保留 golden_dataset.json）
-eval/reports/
-eval/*.log
-eval/*.tmp
+reports/
+*.log
+*.tmp
 
 # 本地评测结果
-eval/report_*.json
-eval/report_*.csv
+report_*.json
+report_*.csv
 
 # 缓存
-eval/__pycache__/
-eval/.pytest_cache/
+__pycache__/
+.pytest_cache/
 
 # 虚拟环境
-eval/.venv/
-eval/venv/
+.venv/
+venv/
 
 # IDE
 .vscode/

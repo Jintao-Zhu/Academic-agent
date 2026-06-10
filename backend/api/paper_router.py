@@ -2,10 +2,11 @@
 import os
 import shutil
 import threading
+import json
 from datetime import datetime
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from backend import models, schemas
@@ -17,6 +18,15 @@ router = APIRouter(
 )
 
 UPLOAD_DIR = "workspace/uploads"
+
+
+def _refresh_paper_index(db: Session, paper_id: int) -> None:
+    """Vision/OCR/图表事实更新后，尽力刷新 RAG 索引。"""
+    try:
+        from backend.services.rag_service import index_paper
+        index_paper(db, paper_id)
+    except Exception:
+        pass
 
 
 def _convert_extraction(r, db: Session) -> dict:
@@ -173,6 +183,107 @@ def get_asset_file(paper_id: int, asset_id: int, db: Session = Depends(get_db)):
     }
     mime = mime_map.get(ext, "application/octet-stream")
     return FileResponse(asset.file_path, media_type=mime)
+
+
+@router.get(
+    "/{paper_id}/assets/{asset_id}/table/export",
+    summary="导出表格资源",
+    description="将 table asset 导出为 CSV 或结构化 JSON，便于复用实验结果表。",
+)
+def export_asset_table(
+    paper_id: int,
+    asset_id: int,
+    format: str = Query("csv", pattern="^(csv|json)$", description="导出格式: csv/json"),
+    db: Session = Depends(get_db),
+):
+    asset = (
+        db.query(models.Asset)
+        .filter(models.Asset.id == asset_id, models.Asset.paper_id == paper_id)
+        .first()
+    )
+    if not asset:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    if asset.asset_type != "table":
+        raise HTTPException(status_code=400, detail="仅支持 table 类型资源导出")
+
+    from backend.services.asset_deep_dive_service import AssetDeepDiveService
+    service = AssetDeepDiveService(db)
+    table = service.extract_table(asset)
+    if not table.get("headers") and not table.get("rows"):
+        raise HTTPException(status_code=400, detail="该表格没有可导出的结构化内容")
+
+    if format == "json":
+        return JSONResponse(table)
+
+    csv_text = service.table_to_csv(table)
+    filename = f"paper_{paper_id}_asset_{asset_id}.csv"
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post(
+    "/{paper_id}/assets/{asset_id}/deep-analyze",
+    response_model=schemas.AssetDeepDiveResponse,
+    summary="深挖单个图表资源",
+    description="对 table/figure asset 做结构化解析、结果事实识别和质量标记。",
+)
+def deep_analyze_asset(
+    paper_id: int,
+    asset_id: int,
+    db: Session = Depends(get_db),
+):
+    asset = (
+        db.query(models.Asset)
+        .filter(models.Asset.id == asset_id, models.Asset.paper_id == paper_id)
+        .first()
+    )
+    if not asset:
+        raise HTTPException(status_code=404, detail="Asset not found")
+
+    from backend.services.asset_deep_dive_service import AssetDeepDiveService
+    service = AssetDeepDiveService(db)
+    analysis = service.analyze_asset(asset)
+
+    # 如果是文本兜底得到的表格，也落回结构化字段，让 RAG 后续可以检索到更干净的表格内容。
+    if asset.asset_type == "table" and analysis["table"].get("headers"):
+        asset.structured_content_json = json.dumps(analysis["table"], ensure_ascii=False)
+        asset.parse_status = "success"
+        asset.parser_version = "asset_deep_dive_v1"
+        db.add(asset)
+        db.commit()
+        _refresh_paper_index(db, paper_id)
+
+    return analysis
+
+
+@router.post(
+    "/{paper_id}/assets/{asset_id}/kg-facts",
+    response_model=schemas.AssetKGFactBuildResponse,
+    summary="从图表生成 KG 候选事实",
+    description="从结果表中识别 method/dataset/metric/score，并写入 statement-based KG。",
+)
+def build_asset_kg_facts(
+    paper_id: int,
+    asset_id: int,
+    db: Session = Depends(get_db),
+):
+    asset = (
+        db.query(models.Asset)
+        .filter(models.Asset.id == asset_id, models.Asset.paper_id == paper_id)
+        .first()
+    )
+    if not asset:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    if asset.asset_type != "table":
+        raise HTTPException(status_code=400, detail="当前仅支持 table 资源生成结果事实")
+
+    from backend.services.asset_deep_dive_service import AssetDeepDiveService
+    result = AssetDeepDiveService(db).build_kg_facts(asset)
+    _refresh_paper_index(db, paper_id)
+    return result
 
 
 @router.delete(
@@ -665,6 +776,7 @@ def vision_analyze_paper(
         ))
 
     db.commit()
+    _refresh_paper_index(db, paper_id)
 
     return schemas.VisionAnalysisResponse(
         paper_id=paper_id,
@@ -710,6 +822,7 @@ def vision_analyze_single(
     asset.vision_model = vs.vision_model or "mock"
     db.add(asset)
     db.commit()
+    _refresh_paper_index(db, paper_id)
 
     return schemas.VisionAnalysisResult(
         asset_id=asset.id,
@@ -760,6 +873,7 @@ def ocr_analyze_paper(
             analyzed += 1
 
     db.commit()
+    _refresh_paper_index(db, paper_id)
 
     return {
         "paper_id": paper_id,

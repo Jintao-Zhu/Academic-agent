@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import {
   ArrowLeft, Target, Cpu, Database, BarChart, Loader2, BookOpen,
   FileText, RefreshCw, AlertTriangle, ScrollText, StickyNote, Languages,
-  Eye, ScanLine, Image, Table2, Tag,
+  Eye, ScanLine, Image, Table2, Tag, Download, GitBranch, ZoomIn, Copy, Sparkles,
 } from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Badge } from '@/components/ui/Badge'
@@ -13,7 +13,7 @@ import NotesPanel from '@/components/paper/NotesPanel'
 import TranslationPanel from '@/components/paper/TranslationPanel'
 import { apiClient } from '@/api/client'
 import { PaperStatus } from '@/types/api'
-import type { PaperExtractionResponse } from '@/types/api'
+import type { AssetDeepDiveResponse, PaperExtractionResponse } from '@/types/api'
 import NativeReader from '@/components/paper/NativeReader'
 
 const DIM_META = [
@@ -98,6 +98,8 @@ export default function PaperDetailPage() {
   const [activeTab, setActiveTab] = useState<'extraction' | 'fulltext' | 'notes' | 'assets'>('extraction')
   const [showTranslation, setShowTranslation] = useState(false)
   const [inlineTranslate, setInlineTranslate] = useState(false)
+  const [assetAnalyses, setAssetAnalyses] = useState<Record<number, AssetDeepDiveResponse>>({})
+  const [zoomAssetId, setZoomAssetId] = useState<number | null>(null)
   const [fulltextScrollRequest, setFulltextScrollRequest] = useState<{
     key: number
     page?: number
@@ -123,6 +125,36 @@ export default function PaperDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['paper-assets', pid] })
     },
   })
+
+  const deepAnalyzeMutation = useMutation({
+    mutationFn: (assetId: number) => apiClient.deepAnalyzeAsset(pid, assetId),
+    onSuccess: (data) => {
+      setAssetAnalyses((prev) => ({ ...prev, [data.asset_id]: data }))
+      queryClient.invalidateQueries({ queryKey: ['paper-assets', pid] })
+    },
+  })
+
+  const kgFactMutation = useMutation({
+    mutationFn: (assetId: number) => apiClient.buildAssetKGFacts(pid, assetId),
+    onSuccess: (data) => {
+      setAssetAnalyses((prev) => ({
+        ...prev,
+        [data.asset_id]: prev[data.asset_id]
+          ? { ...prev[data.asset_id], result_facts: data.result_facts }
+          : prev[data.asset_id],
+      }))
+      queryClient.invalidateQueries({ queryKey: ['paper-assets', pid] })
+      queryClient.invalidateQueries({ queryKey: ['kg-paper-facts', pid] })
+    },
+  })
+
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch (err) {
+      console.error('Copy failed:', err)
+    }
+  }
 
   const isMockOrFallback = latestExtraction?.version?.includes('mock') || latestExtraction?.version?.includes('fallback')
 
@@ -468,19 +500,31 @@ export default function PaperDetailPage() {
                 </GlassCard>
               ) : (
                 <div className="grid grid-cols-1 gap-4">
-                  {assets.map((asset) => (
+                  {assets.map((asset) => {
+                    const analysis = assetAnalyses[asset.id]
+                    const isDeepAnalyzing = deepAnalyzeMutation.isPending && deepAnalyzeMutation.variables === asset.id
+                    const isBuildingKG = kgFactMutation.isPending && kgFactMutation.variables === asset.id
+                    return (
                     <GlassCard key={asset.id} className="p-4">
                       <div className="flex gap-4">
                         {/* 缩略图 */}
                         {asset.asset_type === 'figure' && asset.file_path && (
-                          <div className="flex-shrink-0 w-32 h-24 rounded-lg overflow-hidden border border-gray-200 bg-gray-50">
+                          <button
+                            type="button"
+                            onClick={() => setZoomAssetId(asset.id)}
+                            className="relative flex-shrink-0 w-32 h-24 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 group"
+                            title="放大查看"
+                          >
                             <img
                               src={`/api/papers/${pid}/assets/${asset.id}/file`}
                               alt={asset.caption || 'Figure'}
                               className="w-full h-full object-contain"
                               onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
                             />
-                          </div>
+                            <span className="absolute right-1.5 top-1.5 rounded bg-white/90 p-1 text-gray-500 opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+                              <ZoomIn className="h-3 w-3" />
+                            </span>
+                          </button>
                         )}
                         {asset.asset_type === 'table' && (
                           <div className="flex-shrink-0 w-32 h-24 rounded-lg border border-gray-200 bg-emerald-50/50 flex items-center justify-center">
@@ -541,10 +585,124 @@ export default function PaperDetailPage() {
                               <span className="line-clamp-3">{asset.ocr_text}</span>
                             </div>
                           )}
+
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => deepAnalyzeMutation.mutate(asset.id)}
+                              disabled={isDeepAnalyzing}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                            >
+                              {isDeepAnalyzing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                              深度解析
+                            </button>
+                            {asset.asset_type === 'table' && (
+                              <>
+                                <a
+                                  href={apiClient.getAssetTableExportUrl(pid, asset.id, 'csv')}
+                                  className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  CSV
+                                </a>
+                                <a
+                                  href={apiClient.getAssetTableExportUrl(pid, asset.id, 'json')}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  JSON
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => kgFactMutation.mutate(asset.id)}
+                                  disabled={isBuildingKG}
+                                  className="inline-flex items-center gap-1.5 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+                                >
+                                  {isBuildingKG ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitBranch className="h-3.5 w-3.5" />}
+                                  生成事实
+                                </button>
+                              </>
+                            )}
+                            {asset.ocr_text && (
+                              <button
+                                type="button"
+                                onClick={() => copyText(asset.ocr_text || '')}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                                复制 OCR
+                              </button>
+                            )}
+                          </div>
+
+                          {analysis && (
+                            <div className="mt-3 space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                                <span>结构来源：{analysis.table.source || analysis.figure_profile.role as string || 'figure'}</span>
+                                {!!analysis.table.row_count && <span>{analysis.table.row_count} 行</span>}
+                                {!!analysis.table.column_count && <span>{analysis.table.column_count} 列</span>}
+                              </div>
+                              {analysis.quality_flags.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {analysis.quality_flags.map((flag) => (
+                                    <span
+                                      key={flag.code}
+                                      className={`rounded px-1.5 py-0.5 text-[10px] ${
+                                        flag.severity === 'high'
+                                          ? 'bg-rose-50 text-rose-700'
+                                          : flag.severity === 'medium'
+                                            ? 'bg-amber-50 text-amber-700'
+                                            : 'bg-gray-100 text-gray-600'
+                                      }`}
+                                      title={flag.message}
+                                    >
+                                      {flag.message}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {analysis.result_facts.length > 0 && (
+                                <div className="overflow-x-auto">
+                                  <table className="min-w-full text-left text-xs">
+                                    <thead className="text-gray-500">
+                                      <tr>
+                                        <th className="py-1 pr-3 font-medium">Method</th>
+                                        <th className="py-1 pr-3 font-medium">Dataset</th>
+                                        <th className="py-1 pr-3 font-medium">Metric</th>
+                                        <th className="py-1 pr-3 font-medium">Value</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="text-gray-700">
+                                      {analysis.result_facts.slice(0, 5).map((fact, index) => (
+                                        <tr key={`${fact.row_index}-${fact.column_index}-${index}`} className="border-t border-gray-200">
+                                          <td className="py-1 pr-3">{fact.method}</td>
+                                          <td className="py-1 pr-3">{fact.dataset || '-'}</td>
+                                          <td className="py-1 pr-3">{fact.metric}</td>
+                                          <td className="py-1 pr-3 font-medium">{fact.value}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
+                              {analysis.asset_type === 'figure' && Array.isArray(analysis.figure_profile.modules) && analysis.figure_profile.modules.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {analysis.figure_profile.modules.slice(0, 8).map((name) => (
+                                    <span key={String(name)} className="rounded bg-white px-1.5 py-0.5 text-[10px] text-gray-600">
+                                      {String(name)}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </GlassCard>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>
@@ -557,6 +715,20 @@ export default function PaperDetailPage() {
         open={showTranslation}
         onClose={() => setShowTranslation(false)}
       />
+      {zoomAssetId !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
+          onClick={() => setZoomAssetId(null)}
+        >
+          <div className="max-h-full max-w-5xl rounded-lg bg-white p-3 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <img
+              src={`/api/papers/${pid}/assets/${zoomAssetId}/file`}
+              alt="Figure preview"
+              className="max-h-[82vh] max-w-full object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   )
 }

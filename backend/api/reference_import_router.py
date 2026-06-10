@@ -42,6 +42,31 @@ def discover_reference_candidates(
         raise HTTPException(status_code=status, detail=detail)
 
 
+@router.post(
+    "/discover-citing",
+    response_model=schemas.ReferenceDiscoverResponse,
+    summary="发现引用当前论文的候选文献",
+    description="通过 OpenAlex 查询向后引用，找到引用当前论文的新候选。",
+)
+def discover_citing_candidates(
+    project_id: int,
+    paper_id: int,
+    payload: schemas.ReferenceCitingDiscoverRequest = schemas.ReferenceCitingDiscoverRequest(),
+    db: Session = Depends(get_db),
+):
+    try:
+        return _service(db).discover_citing_papers_for_paper(
+            project_id=project_id,
+            source_paper_id=paper_id,
+            max_results=payload.max_results,
+            include_existing=payload.include_existing,
+        )
+    except ReferenceImportError as exc:
+        detail = str(exc)
+        status = 404 if "not found" in detail.lower() else 400
+        raise HTTPException(status_code=status, detail=detail)
+
+
 @router.get(
     "/candidates",
     response_model=list[schemas.ReferenceCandidateResponse],
